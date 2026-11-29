@@ -51,11 +51,13 @@ def source_tree(prefix, supplied, lock, patch=None):
     esp = lock.get('esp_extension')
     properties = lock.get('properties_extension')
     realspace = lock.get('realspace_extension')
+    energy_partition = lock.get('energy_partition_extension')
     allowed = ({lock['patched_file']} if patch else set()) | (set(extension['patched_files']) if extension else set())
     if diagnostics: allowed |= set(diagnostics['patched_files'])
     if esp: allowed |= set(esp['patched_files'])
     if properties: allowed |= set(properties['patched_files'])
     if realspace: allowed |= set(realspace['patched_files'])
+    if energy_partition: allowed |= set(energy_partition['patched_files'])
     if set(changes) - allowed or untracked:
         raise ValueError('Source contains unrelated changes; use a separate checkout. '
                          'The builder never resets or discards source changes.')
@@ -69,8 +71,14 @@ def source_tree(prefix, supplied, lock, patch=None):
             raise ValueError('Source does not match the reviewed D4 patch.')
     else:
         fix = lock['gfn0_fix']
+        accepted_fix_hashes = {fix['file_sha256']}
+        for ext_key in ('basis_extension', 'diagnostics_extension', 'esp_extension',
+                        'properties_extension', 'realspace_extension', 'energy_partition_extension'):
+            ext = lock.get(ext_key)
+            if ext and fix['file'] in ext.get('patched_files', {}):
+                accepted_fix_hashes.add(ext['patched_files'][fix['file']])
         if (fix['kind'] != 'upstream' or fix['commit'] != lock['commit']
-                or digest(source / fix['file']) != fix['file_sha256']):
+                or digest(source / fix['file']) not in accepted_fix_hashes):
             raise ValueError('Source does not match the reviewed upstream GFN0 repair.')
     if extension:
         extra_patch = (TOOLS / extension['patch']).resolve()
@@ -117,6 +125,15 @@ def source_tree(prefix, supplied, lock, patch=None):
             if check.returncode == 0:
                 run(['git', '-C', source, 'apply', rs_patch])
             expected_files.update(realspace['patched_files'])
+        if energy_partition:
+            ep_patch = (TOOLS / energy_partition['patch']).resolve()
+            if digest(ep_patch) != energy_partition['patch_sha256']:
+                raise ValueError('Energy-partition patch hash differs from source lock')
+            check = subprocess.run(['git', '-C', str(source), 'apply', '--check', str(ep_patch)],
+                                   capture_output=True, text=True)
+            if check.returncode == 0:
+                run(['git', '-C', source, 'apply', ep_patch])
+            expected_files.update(energy_partition['patched_files'])
         for filename, expected in expected_files.items():
             if digest(source / filename) != expected:
                 raise ValueError('Source does not match reviewed basis extension: ' + filename)
@@ -268,6 +285,11 @@ def main():
         checked = run([sys.executable, TOOLS / 'diagnostics/verify_realspace.py', prefix],
                       env=env, capture_output=True, text=True, timeout=120)
         realspace_checks = json.loads(checked.stdout)
+    energy_partition_checks = None
+    if lock.get('energy_partition_extension'):
+        checked = run([sys.executable, TOOLS / 'diagnostics/verify_energy_partition.py', prefix],
+                      env=env, capture_output=True, text=True, timeout=120)
+        energy_partition_checks = json.loads(checked.stdout)
     record_dir = parameters / 'eled'
     record_dir.mkdir(exist_ok=True)
     for filename in ('COPYING', 'COPYING.LESSER'):
@@ -288,6 +310,9 @@ def main():
     if lock.get('realspace_extension'):
         rs_patch = TOOLS / lock['realspace_extension']['patch']
         shutil.copy2(rs_patch, record_dir / rs_patch.name)
+    if lock.get('energy_partition_extension'):
+        ep_patch = TOOLS / lock['energy_partition_extension']['patch']
+        shutil.copy2(ep_patch, record_dir / ep_patch.name)
     source_diff = git_output(source, 'diff', 'HEAD', '--binary') + '\n'
     (record_dir / 'source.diff').write_text(source_diff)
     (record_dir / 'ctest.log').write_text(ctest.stdout + ctest.stderr)
@@ -303,7 +328,8 @@ def main():
                            (library, executable, *(parameters / f'param_gfn{i}-xtb.txt' for i in range(3)))},
                     state_checks=checks, basis_checks=basis_checks, scf_checks=scf_checks,
                     esp_checks=esp_checks, properties_checks=properties_checks,
-                    realspace_checks=realspace_checks)
+                    realspace_checks=realspace_checks,
+                    energy_partition_checks=energy_partition_checks)
     if lock.get('diagnostics_extension'):
         manifest['capabilities']['scf_diagnostics_api'] = 1
     if lock.get('esp_extension'):
@@ -312,6 +338,8 @@ def main():
         manifest['capabilities']['properties_api'] = 1
     if lock.get('realspace_extension'):
         manifest['capabilities']['realspace_api'] = int(lock['realspace_extension']['api_version'])
+    if lock.get('energy_partition_extension'):
+        manifest['capabilities']['energy_partition_api'] = int(lock['energy_partition_extension']['api_version'])
     (record_dir / 'build.json').write_text(json.dumps(manifest, indent=2) + '\n')
     activation = '# Source this file to select this local xTB installation.\n'
     for key, value in [('XTB_LIBRARY', library), ('XTBPATH', parameters)]:

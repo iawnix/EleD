@@ -17,6 +17,7 @@ from ..result import XTBResults, _frontier_energies
 from ..runtime import (
     _engine_identity,
     _find_xtb_library,
+    _native_energy_partition_build,
     _native_properties_build,
     _native_realspace_build,
     _parameter_file,
@@ -358,6 +359,85 @@ class _NativeXTB:
         out['nuclearESPAU'] = tuple(float(v) for v in nuclear_esp)
         return out
 
+    def bind_energy_partition_api(self) -> None:
+        if hasattr(self, 'get_energy_partition'):
+            return
+        if not _native_energy_partition_build(self.library):
+            raise DescriptorUnavailableError(
+                'keepEnergyPartition requires a verified native energy-partitioning extension; '
+                'rebuild with tools/build_patched_xtb.py'
+            )
+        h, dp, ip = self._handle, ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_int)
+        version = self._bind('xtb_rdkit_getEnergyPartitionAPIVersion', ctypes.c_int, [])
+        if version() != 1:
+            raise XTBEnvironmentError(f'unsupported energy-partition API version {version()}')
+        self.set_keep_energy_partition = self._bind(
+            'xtb_rdkit_setKeepEnergyPartition', None, [h, h, ctypes.c_int]
+        )
+        self.get_energy_partition = self._bind(
+            'xtb_rdkit_getEnergyPartition',
+            ctypes.c_int,
+            [h, h, ctypes.c_int, ip, ctypes.c_int, dp, ctypes.c_int, dp, ctypes.c_int, dp],
+        )
+
+    def energy_partition_data(self, environment: Any, results: Any, natoms: int) -> dict[str, Any]:
+        n2 = natoms * natoms
+        pair_cap = 7 * n2
+        atom_cap = 4 * natoms
+        flags = ctypes.c_int(0)
+        pair_buf = (ctypes.c_double * pair_cap)()
+        atom_buf = (ctypes.c_double * atom_cap)()
+        glob_buf = (ctypes.c_double * 2)()
+        ok = self.get_energy_partition(
+            environment,
+            results,
+            natoms,
+            ctypes.byref(flags),
+            pair_cap,
+            pair_buf,
+            atom_cap,
+            atom_buf,
+            2,
+            glob_buf,
+        )
+        self.check(environment, 'energy partition extraction')
+        if not ok:
+            raise XTBEnvironmentError('native energy partition extraction failed without a diagnostic')
+        f = int(flags.value)
+
+        def _mat(slot: int) -> tuple[tuple[float, ...], ...]:
+            if not (f & (1 << slot)):
+                return ()
+            base = slot * n2
+            return tuple(
+                tuple(float(pair_buf[base + r * natoms + c_i]) for c_i in range(natoms))
+                for r in range(natoms)
+            )
+
+        def _vec(slot: int, bit: int) -> tuple[float, ...]:
+            if not (f & (1 << bit)):
+                return ()
+            base = slot * natoms
+            return tuple(float(atom_buf[base + i]) for i in range(natoms))
+
+        out: dict[str, Any] = {
+            'energyPartitionFlags': f,
+            'energyPartitionH0Hartree': _mat(0),
+            'energyPartitionRepHartree': _mat(1),
+            'energyPartitionEsHartree': _mat(2),
+            'energyPartitionAesHartree': _mat(3),
+            'energyPartitionDisp2BHartree': _mat(4),
+            'energyPartitionXbHartree': _mat(5),
+            'energyPartitionGBornHartree': _mat(6),
+            'energyPartitionAxcAtomHartree': _vec(0, 7),
+            'energyPartitionDisp3BAtomHartree': _vec(1, 8),
+            'energyPartitionGSasaAtomHartree': _vec(2, 9),
+            'energyPartitionGHbAtomHartree': _vec(3, 10),
+            'fermiEntropyEnergyHartree': float(glob_buf[0]) if (f & (1 << 11)) else None,
+            'energyPartitionGShiftHartree': float(glob_buf[1]) if (f & (1 << 12)) else None,
+        }
+        return out
+
     def basis_data(self, environment, results, natoms, nao):
         sizes = (ctypes.c_int * 3)()
         self.get_basis_size(environment, results, sizes)
@@ -423,6 +503,7 @@ def _run_xtb_native(
     numUnpairedElectrons: int | None = None,
     xtbLibrary: str | os.PathLike[str] | None = None,
     keepOverlap: bool = False,
+    keepEnergyPartition: bool = False,
     espPointsAngstrom=(),
     realSpacePointsAngstrom=(),
     realSpaceOccupationThreshold: float = 1e-7,
@@ -446,7 +527,8 @@ def _run_xtb_native(
     from ..options import XTBOptions
     opts = XTBOptions(
         confId=confId, method=method, charge=charge, numUnpairedElectrons=numUnpairedElectrons,
-        xtbLibrary=xtbLibrary, keepOverlap=keepOverlap, espPointsAngstrom=espPointsAngstrom,
+        xtbLibrary=xtbLibrary, keepOverlap=keepOverlap, keepEnergyPartition=keepEnergyPartition,
+        espPointsAngstrom=espPointsAngstrom,
         realSpacePointsAngstrom=realSpacePointsAngstrom,
         realSpaceOccupationThreshold=realSpaceOccupationThreshold,
         realSpaceLEAWindowEV=realSpaceLEAWindowEV, maxIterations=maxIterations, accuracy=accuracy,
@@ -456,7 +538,8 @@ def _run_xtb_native(
     espPointsAngstrom, realSpacePointsAngstrom = opts.espPointsAngstrom, opts.realSpacePointsAngstrom
     realSpaceOccupationThreshold = opts.realSpaceOccupationThreshold
     realSpaceLEAWindowEV = opts.realSpaceLEAWindowEV
-    keepOverlap, confId, method_name = opts.keepOverlap, opts.confId, opts.method
+    keepOverlap, keepEnergyPartition = opts.keepOverlap, opts.keepEnergyPartition
+    confId, method_name = opts.confId, opts.method
     settings = _validate_calculation_settings(opts.maxIterations, opts.accuracy, opts.electronicTemperature)
     solvent_val, solv_model = opts.solvent, opts.solvationModel
     eff_solv_grid = (230 if opts.solvationGrid is None else opts.solvationGrid) if solvent_val is not None else None
@@ -477,6 +560,8 @@ def _run_xtb_native(
                 'keepOverlap requires a verified native basis extension; rebuild with tools/build_patched_xtb.py'
             )
         library.bind_basis_api()
+    if keepEnergyPartition:
+        library.bind_energy_partition_api()
     if method_name == 'GFN0-xTB' and not engine['native_gfn0']:
         raise ValueError('native GFN0 requires a verified patched xTB build; run tools/build_patched_xtb.sh')
     parameter = _parameter_file(method_name, library.library)
@@ -557,6 +642,9 @@ def _run_xtb_native(
         if need_esp:
             library.set_keep_esp(environment, results, True)
             library.check(environment, "ESP retention setup")
+        if keepEnergyPartition:
+            library.set_keep_energy_partition(environment, results, 1)
+            library.check(environment, "energy partition retention setup")
         library.singlepoint(environment, molecule, calculator, results)
         library.check(environment, "single point")
 
@@ -606,6 +694,7 @@ def _run_xtb_native(
                 if 'realspace' in hook_out:
                     realspace = hook_out['realspace']
         basis = library.basis_data(environment, results, natoms, nao.value) if keepOverlap else {}
+        epart = library.energy_partition_data(environment, results, natoms) if keepEnergyPartition else {}
         props = {}
         if _native_properties_build(library.library):
             library.bind_properties_api()
@@ -638,6 +727,7 @@ def _run_xtb_native(
             **esp,
             **realspace,
             **basis,
+            **epart,
             **props,
             solvent=solvent_val,
             solvationModel=(solv_model if solvent_val is not None else None),
@@ -696,6 +786,7 @@ def _run_xtb_native(
                     else {'solvent': solvent_val, 'model': solv_model, 'grid': eff_solv_grid}
                 ),
                 **({'properties_api': 1} if props else {}),
+                **({'energy_partition_api': 1} if epart else {}),
                 'engine': engine,
                 'parameter_file': parameter,
                 'native_api_version': int(library.get_api_version()),

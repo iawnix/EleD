@@ -237,6 +237,42 @@ py::object nuclearESP(const XTBResults &r) {
   return array(r.nuclearESPAU, {r.numAtoms});
 }
 
+bool hasEnergyPartition(const XTBResults &r) {
+  return r.success && r.energyPartitionFlags != 0 && !r.energyPartitionH0Hartree.empty();
+}
+py::object epartMatrix(const XTBResults &r, const std::vector<double> &data, const char *label) {
+  requireSuccess(r);
+  const size_t n2 = static_cast<size_t>(r.numAtoms) * r.numAtoms;
+  if (data.size() != n2)
+    throw std::invalid_argument(std::string(label) + " energy partition matrix is unavailable; set keepEnergyPartition=True");
+  return array(data, {r.numAtoms, r.numAtoms});
+}
+py::object epartVector(const XTBResults &r, const std::vector<double> &data, const char *label) {
+  requireSuccess(r);
+  if (data.size() != r.numAtoms)
+    throw std::invalid_argument(std::string(label) + " atomic energy partition is unavailable; set keepEnergyPartition=True");
+  return array(data, {r.numAtoms});
+}
+py::object epartH0(const XTBResults &r) { return epartMatrix(r, r.energyPartitionH0Hartree, "H0"); }
+py::object epartRep(const XTBResults &r) { return epartMatrix(r, r.energyPartitionRepHartree, "Repulsion"); }
+py::object epartEs(const XTBResults &r) { return epartMatrix(r, r.energyPartitionEsHartree, "Electrostatic"); }
+py::object epartAes(const XTBResults &r) { return epartMatrix(r, r.energyPartitionAesHartree, "Anisotropic electrostatic"); }
+py::object epartDisp2B(const XTBResults &r) { return epartMatrix(r, r.energyPartitionDisp2BHartree, "2-body dispersion"); }
+py::object epartXb(const XTBResults &r) { return epartMatrix(r, r.energyPartitionXbHartree, "Halogen-bond/SRB"); }
+py::object epartGBorn(const XTBResults &r) { return epartMatrix(r, r.energyPartitionGBornHartree, "Born solvation"); }
+py::object epartAxc(const XTBResults &r) { return epartVector(r, r.energyPartitionAxcAtomHartree, "Anisotropic XC"); }
+py::object epartDisp3B(const XTBResults &r) { return epartVector(r, r.energyPartitionDisp3BAtomHartree, "3-body ATM dispersion"); }
+py::object epartGSasa(const XTBResults &r) { return epartVector(r, r.energyPartitionGSasaAtomHartree, "SASA solvation"); }
+py::object epartGHb(const XTBResults &r) { return epartVector(r, r.energyPartitionGHbAtomHartree, "HB solvation"); }
+py::object epartFermiEnt(const XTBResults &r) {
+  requireSuccess(r);
+  return std::isfinite(r.fermiEntropyEnergyHartree) ? py::object(r.fermiEntropyEnergyHartree) : py::object();
+}
+py::object epartGShift(const XTBResults &r) {
+  requireSuccess(r);
+  return std::isfinite(r.energyPartitionGShiftHartree) ? py::object(r.energyPartitionGShiftHartree) : py::object();
+}
+
 std::string parseOptionalSolvent(const py::object &value) {
   if (value.is_none()) return {};
   if (!PyUnicode_Check(value.ptr()))
@@ -342,7 +378,7 @@ py::tuple run(const RDKit::ROMol &mol, int confId, const std::string &method,
               const py::object &electronicTemperature, bool keepOverlap, const py::object &espPointsAngstrom,
               const py::object &solvent, const std::string &solvationModel, const py::object &solvationGrid,
               const py::object &realSpacePointsAngstrom, const py::object &realSpaceOccupationThreshold,
-              const py::object &realSpaceLEAWindowEV) {
+              const py::object &realSpaceLEAWindowEV, bool keepEnergyPartition) {
   XTBOptions options;
   options.confId = confId;
   options.method = method;
@@ -350,6 +386,7 @@ py::tuple run(const RDKit::ROMol &mol, int confId, const std::string &method,
   options.numUnpairedElectrons = optionalInteger(unpaired, "numUnpairedElectrons");
   options.keepOrbitalCoefficients = keepCoefficients;
   options.keepOverlap = keepOverlap;
+  options.keepEnergyPartition = keepEnergyPartition;
   options.espPointsAngstrom = readESPPoints(espPointsAngstrom);
   options.realSpacePointsAngstrom = readESPPoints(realSpacePointsAngstrom);
   options.realSpaceOccupationThreshold = parseReal(
@@ -573,7 +610,23 @@ BOOST_PYTHON_MODULE(rdXTBTools) {
       .def("GetMolecularQuadrupole", molecularQuadrupole,
            "Copy of traceless molecular quadrupole in e*Bohr^2 (xx,xy,yy,xz,yz,zz), [6].")
       .def("GetNuclearESP", nuclearESP,
-           "Copy of exact electrostatic potential at nuclei (EPN, V_N) in Hartree/e, [atom].");
+           "Copy of exact electrostatic potential at nuclei (EPN, V_N) in Hartree/e, [atom].")
+      .def_readonly("energyPartitionExportVerified", &XTBResults::energyPartitionExportVerified)
+      .def_readonly("energyPartitionFlags", &XTBResults::energyPartitionFlags)
+      .add_property("energyPartitionRetained", hasEnergyPartition)
+      .add_property("fermiEntropyEnergyHartree", epartFermiEnt)
+      .add_property("energyPartitionGShiftHartree", epartGShift)
+      .def("GetH0EnergyMatrix", epartH0)
+      .def("GetRepulsionEnergyMatrix", epartRep)
+      .def("GetElectrostaticEnergyMatrix", epartEs)
+      .def("GetAnisotropicElectrostaticEnergyMatrix", epartAes)
+      .def("GetDispersion2BEnergyMatrix", epartDisp2B)
+      .def("GetHalogenBondEnergyMatrix", epartXb)
+      .def("GetBornSolvationEnergyMatrix", epartGBorn)
+      .def("GetAnisotropicXCEnergies", epartAxc)
+      .def("GetDispersion3BEnergies", epartDisp3B)
+      .def("GetSASASolvationEnergies", epartGSasa)
+      .def("GetHBSolvationEnergies", epartGHb);
 
   py::def("_RunChargeStates", runStates);
   py::def("RunMol", run,
@@ -586,7 +639,8 @@ BOOST_PYTHON_MODULE(rdXTBTools) {
            py::arg("solvationModel") = "alpb", py::arg("solvationGrid") = py::object(),
            py::arg("realSpacePointsAngstrom") = py::object(),
            py::arg("realSpaceOccupationThreshold") = 1e-7,
-           py::arg("realSpaceLEAWindowEV") = 0.0),
+           py::arg("realSpaceLEAWindowEV") = 0.0,
+           py::arg("keepEnergyPartition") = false),
           "Run a gas-phase xTB single point on an explicit-H 3D RDKit molecule. "
           "Returns (success, XTBResults). xTB failures return False and errorMessage; "
           "numerical getters then raise RuntimeError. Invalid input raises ValueError; "

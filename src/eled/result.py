@@ -143,6 +143,22 @@ class XTBResults:
 
     nuclearESPAU: tuple[float, ...] = ()
 
+    # Exact tight-binding IQA energy-partitioning ABI v1 (opt-in via keepEnergyPartition=True).
+    energyPartitionFlags: int = 0
+    energyPartitionH0Hartree: tuple[tuple[float, ...], ...] = ()
+    energyPartitionRepHartree: tuple[tuple[float, ...], ...] = ()
+    energyPartitionEsHartree: tuple[tuple[float, ...], ...] = ()
+    energyPartitionAesHartree: tuple[tuple[float, ...], ...] = ()
+    energyPartitionDisp2BHartree: tuple[tuple[float, ...], ...] = ()
+    energyPartitionXbHartree: tuple[tuple[float, ...], ...] = ()
+    energyPartitionGBornHartree: tuple[tuple[float, ...], ...] = ()
+    energyPartitionAxcAtomHartree: tuple[float, ...] = ()
+    energyPartitionDisp3BAtomHartree: tuple[float, ...] = ()
+    energyPartitionGSasaAtomHartree: tuple[float, ...] = ()
+    energyPartitionGHbAtomHartree: tuple[float, ...] = ()
+    fermiEntropyEnergyHartree: float | None = None
+    energyPartitionGShiftHartree: float | None = None
+
     def __post_init__(self) -> None:
         if self.chargeModel == "unknown":
             model = {
@@ -209,6 +225,10 @@ class XTBResults:
     @property
     def nuclearESPAvailable(self) -> bool:
         return self.success and bool(self.nuclearESPAU)
+
+    @property
+    def energyPartitionRetained(self) -> bool:
+        return self.success and bool(self.energyPartitionFlags) and bool(self.energyPartitionH0Hartree)
 
     @property
     def homoEV(self) -> float | None:
@@ -404,6 +424,62 @@ class XTBResults:
         if not len(self.nuclearESPAU):
             raise ValueError("Nuclear ESP is unavailable for this calculation")
         return np.array(self.nuclearESPAU, dtype=float, copy=True)
+
+    def _get_epart_matrix(self, data: tuple[tuple[float, ...], ...], label: str) -> np.ndarray:
+        self._require_success()
+        if not len(data):
+            raise ValueError(f"{label} energy partition matrix is unavailable; set keepEnergyPartition=True")
+        return np.array(data, dtype=float, copy=True)
+
+    def _get_epart_vector(self, data: tuple[float, ...], label: str) -> np.ndarray:
+        self._require_success()
+        if not len(data):
+            raise ValueError(f"{label} atomic energy partition is unavailable; set keepEnergyPartition=True")
+        return np.array(data, dtype=float, copy=True)
+
+    def GetH0EnergyMatrix(self) -> np.ndarray:
+        """Copy of symmetric zero-order electronic energy matrix Tr_{AB}(P H0) in Hartree, [atom, atom]."""
+        return self._get_epart_matrix(self.energyPartitionH0Hartree, "H0")
+
+    def GetRepulsionEnergyMatrix(self) -> np.ndarray:
+        """Copy of symmetric short-range repulsion energy matrix in Hartree, [atom, atom]."""
+        return self._get_epart_matrix(self.energyPartitionRepHartree, "Repulsion")
+
+    def GetElectrostaticEnergyMatrix(self) -> np.ndarray:
+        """Copy of symmetric isotropic electrostatic energy matrix in Hartree, [atom, atom]."""
+        return self._get_epart_matrix(self.energyPartitionEsHartree, "Electrostatic")
+
+    def GetAnisotropicElectrostaticEnergyMatrix(self) -> np.ndarray:
+        """Copy of symmetric GFN2 anisotropic multipole ES energy matrix in Hartree, [atom, atom]."""
+        return self._get_epart_matrix(self.energyPartitionAesHartree, "Anisotropic electrostatic")
+
+    def GetDispersion2BEnergyMatrix(self) -> np.ndarray:
+        """Copy of symmetric 2-body dispersion energy matrix in Hartree, [atom, atom]."""
+        return self._get_epart_matrix(self.energyPartitionDisp2BHartree, "2-body dispersion")
+
+    def GetHalogenBondEnergyMatrix(self) -> np.ndarray:
+        """Copy of symmetric halogen-bond (GFN1) or SRB (GFN0) energy matrix in Hartree, [atom, atom]."""
+        return self._get_epart_matrix(self.energyPartitionXbHartree, "Halogen-bond/SRB")
+
+    def GetBornSolvationEnergyMatrix(self) -> np.ndarray:
+        """Copy of symmetric ALPB/GBSA Born solvation energy matrix in Hartree, [atom, atom]."""
+        return self._get_epart_matrix(self.energyPartitionGBornHartree, "Born solvation")
+
+    def GetAnisotropicXCEnergies(self) -> np.ndarray:
+        """Copy of 1-body GFN2 anisotropic XC energies in Hartree, [atom]."""
+        return self._get_epart_vector(self.energyPartitionAxcAtomHartree, "Anisotropic XC")
+
+    def GetDispersion3BEnergies(self) -> np.ndarray:
+        """Copy of 3-body ATM atomic dispersion energies (1/3 per triple) in Hartree, [atom]."""
+        return self._get_epart_vector(self.energyPartitionDisp3BAtomHartree, "3-body ATM dispersion")
+
+    def GetSASASolvationEnergies(self) -> np.ndarray:
+        """Copy of atomic ALPB/GBSA SASA solvation energies in Hartree, [atom]."""
+        return self._get_epart_vector(self.energyPartitionGSasaAtomHartree, "SASA solvation")
+
+    def GetHBSolvationEnergies(self) -> np.ndarray:
+        """Copy of atomic ALPB/GBSA hydrogen-bond solvation energies in Hartree, [atom]."""
+        return self._get_epart_vector(self.energyPartitionGHbAtomHartree, "HB solvation")
 
     def ToDict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary of owned result fields."""

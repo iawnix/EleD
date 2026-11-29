@@ -1,0 +1,1129 @@
+diff --git a/include/xtb.h b/include/xtb.h
+index 0494b0a..17d9ad4 100644
+--- a/include/xtb.h
++++ b/include/xtb.h
+@@ -426,6 +426,39 @@ extern XTB_API_ENTRY int XTB_API_CALL xtb_rdkit_evalRealSpaceDerivatives(
+     double* laplacian, double* tau, double* elf, double* lol,
+     double* rdg, double* sign_lambda2_rho);
+ 
++/* EleD exact tight-binding IQA energy-partitioning ABI v1; upstream API version
++ * remains unchanged. Opt-in per results object via
++ * xtb_rdkit_setKeepEnergyPartition(env, res, 1). Populated on every successful
++ * nonperiodic GFN0/1/2 singlepoint when requested; copyResults deep-copies.
++ * Every singlepoint attempt, Hessian or CPCM-X call invalidates old snapshots.
++ * Units: all energies in Hartree.
++ * Pair matrices [7][natoms][natoms] (symmetric N x N slices; sum_{A,B} M = E_X):
++ *   slot 0 (bit  0 =    1): e_h0       (Tr_{AB}(P H^(0)), zero ES double counting)
++ *   slot 1 (bit  1 =    2): e_rep      (short-range nuclear repulsion)
++ *   slot 2 (bit  2 =    4): e_es       (isotropic SCC 2nd+3rd order or GFN0 EEQ Coulomb)
++ *   slot 3 (bit  3 =    8): e_aes      (GFN2 anisotropic multipole electrostatics)
++ *   slot 4 (bit  4 =   16): e_disp_2b  (2-body dispersion: scD4/D3/D4)
++ *   slot 5 (bit  5 =   32): e_xb       (GFN1 halogen bond or GFN0 SRB short-range bond)
++ *   slot 6 (bit  6 =   64): g_born     (ALPB/GBSA Born solvation, HB subtracted from diag)
++ * Atomic vectors [4][natoms] (length-N effective/1-body vectors; sum_A v = E_X):
++ *   slot 0 (bit  7 =  128): e_axc_atom     (GFN2 anisotropic XC, strictly 1-body)
++ *   slot 1 (bit  8 =  256): e_disp_3b_atom (GFN2 3-body ATM dispersion, 1/3 per atom)
++ *   slot 2 (bit  9 =  512): g_sasa_atom    (ALPB/GBSA non-polar SASA solvation)
++ *   slot 3 (bit 10 = 1024): g_hb_atom      (ALPB/GBSA hydrogen-bond solvation)
++ * Global non-partitionable molecular scalars [2]:
++ *   slot 0 (bit 11 = 2048): e_fermi_entropy (electronic Fermi smearing entropy ga + gb)
++ *   slot 1 (bit 12 = 4096): g_shift         (solvation standard-state reference shift)
++ * Functions return 1 on success and 0 when unavailable/invalid (buffers untouched).
++ */
++extern XTB_API_ENTRY int XTB_API_CALL xtb_rdkit_getEnergyPartitionAPIVersion(void);
++extern XTB_API_ENTRY void XTB_API_CALL xtb_rdkit_setKeepEnergyPartition(
++    xtb_TEnvironment, xtb_TResults, int);
++extern XTB_API_ENTRY int XTB_API_CALL xtb_rdkit_getEnergyPartition(
++    xtb_TEnvironment, xtb_TResults, int natoms, int* flags,
++    int pair_capacity, double* pair_matrices,
++    int atom_capacity, double* atomic_vectors,
++    int global_capacity, double* global_scalars);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/api/interface.f90 b/src/api/interface.f90
+index 9a39b86..2573df5 100644
+--- a/src/api/interface.f90
++++ b/src/api/interface.f90
+@@ -62,6 +62,7 @@ subroutine singlepoint_api(venv, vmol, vcalc, vres) &
+          call c_f_pointer(vres, res)
+          if (allocated(res%esp)) deallocate(res%esp)
+          if (allocated(res%props)) deallocate(res%props)
++         if (allocated(res%epart)) deallocate(res%epart)
+          if (allocated(res%solvation_energy)) deallocate(res%solvation_energy)
+          res%rdkit_scf_iterations = -1
+          res%rdkit_scf_values = -1.0_wp
+@@ -146,6 +147,7 @@ subroutine singlepoint_api(venv, vmol, vcalc, vres) &
+       end if
+ 
+       res%chk%wfn%rdkit_keep_basis = res%rdkit_keep_basis
++      res%chk%wfn%rdkit_keep_epart = res%rdkit_keep_epart .and. .not.any(mol%ptr%pbc)
+       ! singlepoint calculation
+       call calc%ptr%singlepoint(env%ptr, mol%ptr, res%chk, env%verbosity, .true., &
+          & res%energy, res%gradient, res%sigma, res%egap, spRes)
+@@ -252,6 +254,15 @@ subroutine singlepoint_api(venv, vmol, vcalc, vres) &
+                res%props%emo = res%chk%wfn%emo
+                res%props%c_sao = res%chk%wfn%C
+             end if
++            if (spRes%rdkit_has_epart .and. allocated(spRes%rdkit_epart_pairs) .and. &
++                & allocated(spRes%rdkit_epart_atoms)) then
++               allocate(res%epart)
++               res%epart%natoms = mol%ptr%n
++               res%epart%flags = spRes%rdkit_epart_flags
++               res%epart%pair_matrices = spRes%rdkit_epart_pairs
++               res%epart%atomic_vectors = spRes%rdkit_epart_atoms
++               res%epart%global_scalars = spRes%rdkit_epart_globals
++            end if
+          end if
+       end select
+ 
+@@ -303,11 +314,13 @@ subroutine cpcmx_calc_api(venv, vmol, vcalc, vres) &
+          call c_f_pointer(vres, res)
+          if (allocated(res%esp)) deallocate(res%esp)
+          if (allocated(res%props)) deallocate(res%props)
++         if (allocated(res%epart)) deallocate(res%epart)
+          res%rdkit_scf_iterations = -1
+          res%rdkit_scf_values = -1.0_wp
+          if (allocated(res%chk)) then
+             call res%chk%wfn%clear_basis
+             res%chk%wfn%rdkit_keep_basis = .false.
++            res%chk%wfn%rdkit_keep_epart = .false.
+          end if
+       end if
+ 
+@@ -479,11 +492,13 @@ subroutine hessian_api(venv, vmol, vcalc, vres, c_hess, &
+          call c_f_pointer(vres, res)
+          if (allocated(res%esp)) deallocate(res%esp)
+          if (allocated(res%props)) deallocate(res%props)
++         if (allocated(res%epart)) deallocate(res%epart)
+          res%rdkit_scf_iterations = -1
+          res%rdkit_scf_values = -1.0_wp
+          if (allocated(res%chk)) then
+             call res%chk%wfn%clear_basis
+             res%chk%wfn%rdkit_keep_basis = .false.
++            res%chk%wfn%rdkit_keep_epart = .false.
+          end if
+       end if
+ 
+diff --git a/src/api/results.f90 b/src/api/results.f90
+index afbebdc..e1a4d3d 100644
+--- a/src/api/results.f90
++++ b/src/api/results.f90
+@@ -37,6 +37,8 @@ module xtb_api_results
+    public :: rdkit_properties_version, rdkit_get_energy_decomposition, &
+       & rdkit_get_polarizability, rdkit_get_multipoles, rdkit_get_nuclear_esp
+    public :: rdkit_realspace_version, rdkit_eval_realspace, rdkit_eval_realspace_derivs
++   public :: rdkit_epart_version, rdkit_keep_epart, rdkit_get_epart
++   public :: EnergyPartitionResult
+    public :: PropsResult
+    public :: VResults
+    public :: newResults_api, delResults_api, getEnergy_api, getGradient_api, &
+@@ -69,12 +71,22 @@ module xtb_api_results
+       real(wp), allocatable :: xyz(:, :), z(:), occ(:), occa(:), occb(:), emo(:), c_sao(:, :)
+    end type PropsResult
+ 
++   type :: EnergyPartitionResult
++      integer :: natoms = 0
++      integer :: flags = 0
++      real(wp), allocatable :: pair_matrices(:, :, :)
++      real(wp), allocatable :: atomic_vectors(:, :)
++      real(wp) :: global_scalars(2) = 0.0_wp
++   end type EnergyPartitionResult
++
+    !> Void pointer to wavefunction and result objects
+    type :: VResults
+       logical :: rdkit_keep_basis = .false.
+       logical :: rdkit_keep_esp = .false.
++      logical :: rdkit_keep_epart = .false.
+       type(ESPResult), allocatable :: esp
+       type(PropsResult), allocatable :: props
++      type(EnergyPartitionResult), allocatable :: epart
+       integer :: rdkit_scf_iterations = -1
+       real(wp) :: rdkit_scf_values(4) = -1.0_wp
+       type(TRestart), allocatable :: chk
+@@ -1502,4 +1514,61 @@ function rdkit_eval_realspace_derivs(venv, vres, count, points_ptr, occ_thr, &
+    ok = 1
+ end function
+ 
++! Exact tight-binding IQA energy-partitioning ABI v1.
++function rdkit_epart_version() result(version) bind(C, name="xtb_rdkit_getEnergyPartitionAPIVersion")
++   integer(c_int) :: version
++   version = 1
++end function
++
++subroutine rdkit_keep_epart(venv, vres, flag) bind(C, name="xtb_rdkit_setKeepEnergyPartition")
++   type(c_ptr), value :: venv, vres
++   integer(c_int), value :: flag
++   type(VResults), pointer :: res
++   if (.not.c_associated(venv) .or. .not.c_associated(vres)) return
++   call c_f_pointer(vres, res)
++   res%rdkit_keep_epart = (flag /= 0)
++   if (.not.res%rdkit_keep_epart) then
++      if (allocated(res%epart)) deallocate(res%epart)
++   end if
++end subroutine
++
++function rdkit_get_epart(venv, vres, natoms, flags_ptr, &
++      & pair_capacity, pair_ptr, atom_capacity, atom_ptr, &
++      & global_capacity, global_ptr) result(ok) &
++      & bind(C, name="xtb_rdkit_getEnergyPartition")
++   type(c_ptr), value :: venv, vres, flags_ptr, pair_ptr, atom_ptr, global_ptr
++   integer(c_int), value :: natoms, pair_capacity, atom_capacity, global_capacity
++   integer(c_int) :: ok
++   type(VResults), pointer :: res
++   integer(c_int), pointer :: flags_out
++   real(c_double), pointer :: pair_out(:), atom_out(:), global_out(:)
++   integer :: n2, expected_pairs, expected_atoms
++   ok = 0
++   if (.not.c_associated(venv) .or. .not.c_associated(vres)) return
++   if (natoms <= 0) return
++   if (.not.c_associated(flags_ptr) .or. .not.c_associated(pair_ptr) .or. &
++       & .not.c_associated(atom_ptr) .or. .not.c_associated(global_ptr)) return
++   n2 = natoms * natoms
++   expected_pairs = 7 * n2
++   expected_atoms = 4 * natoms
++   if (pair_capacity /= expected_pairs .or. atom_capacity /= expected_atoms .or. &
++       & global_capacity /= 2) return
++   call c_f_pointer(vres, res)
++   if (.not.allocated(res%epart)) return
++   if (res%epart%natoms /= natoms) return
++   if (.not.allocated(res%epart%pair_matrices) .or. .not.allocated(res%epart%atomic_vectors)) return
++   if (.not.all(ieee_is_finite(res%epart%pair_matrices)) .or. &
++       & .not.all(ieee_is_finite(res%epart%atomic_vectors)) .or. &
++       & .not.all(ieee_is_finite(res%epart%global_scalars))) return
++   call c_f_pointer(flags_ptr, flags_out)
++   call c_f_pointer(pair_ptr, pair_out, [expected_pairs])
++   call c_f_pointer(atom_ptr, atom_out, [expected_atoms])
++   call c_f_pointer(global_ptr, global_out, [2])
++   flags_out = res%epart%flags
++   pair_out = reshape(res%epart%pair_matrices, [expected_pairs])
++   atom_out = reshape(res%epart%atomic_vectors, [expected_atoms])
++   global_out = res%epart%global_scalars
++   ok = 1
++end function
++
+ end module xtb_api_results
+diff --git a/src/disp/dftd3.f90 b/src/disp/dftd3.f90
+index 06e5660..302ec08 100644
+--- a/src/disp/dftd3.f90
++++ b/src/disp/dftd3.f90
+@@ -219,7 +219,7 @@ end subroutine d3_full_gradient_latp
+ 
+ subroutine d3_gradient_latp &
+       & (mol, trans, par, weighting_factor, cutoff, &
+-      &  cn, dcndr, dcndL, energy, gradient, sigma, width)
++      &  cn, dcndr, dcndL, energy, gradient, sigma, width, pair_energies)
+ 
+    !> Molecular structure data
+    type(TMolecule), intent(in) :: mol
+@@ -241,6 +241,9 @@ subroutine d3_gradient_latp &
+    !> Width of the smooth cutoff for pairwise interactions, default is a hard cutoff
+    real(wp), intent(in), optional :: width
+ 
++   !> Optional symmetric pairwise dispersion energy matrix (Hartree)
++   real(wp), intent(out), optional :: pair_energies(:, :)
++
+    integer :: nat, max_ref
+    real(wp), allocatable :: gw(:, :), dgwdcn(:, :)
+    real(wp), allocatable :: c6(:, :), dc6dcn(:, :)
+@@ -256,7 +259,7 @@ subroutine d3_gradient_latp &
+    call get_atomic_c6(nat, mol%at, gw, dgwdcn, c6, dc6dcn)
+ 
+    call disp_gradient_latp(mol, trans, cutoff, par, sqrtZr4r2, c6, dc6dcn, &
+-      &  energies, gradient, sigma, dEdcn, width)
++      &  energies, gradient, sigma, dEdcn, width, pair_energies)
+ 
+    call contract(dcndr, dEdcn, gradient, beta=1.0_wp)
+    call contract(dcndL, dEdcn, sigma, beta=1.0_wp)
+@@ -269,7 +272,7 @@ end subroutine d3_gradient_latp
+ !> Implementation of the pairwise dispersion energy
+ subroutine disp_gradient_latp &
+       & (mol, trans, cutoff, par, r4r2, c6, dc6dcn, &
+-      &  energies, gradient, sigma, dEdcn, width)
++      &  energies, gradient, sigma, dEdcn, width, pair_energies)
+ 
+    !> Molecular structure data
+    type(TMolecule), intent(in) :: mol
+@@ -291,6 +294,9 @@ subroutine disp_gradient_latp &
+    !> Width of the smooth cutoff, default is a hard cutoff
+    real(wp), intent(in), optional :: width
+ 
++   !> Optional symmetric pairwise dispersion energy matrix (Hartree)
++   real(wp), intent(out), optional :: pair_energies(:, :)
++
+    integer :: iat, jat, ati, atj, itr
+ 
+    real(wp) :: cutoff2, swidth, r, sw, dswdr
+@@ -357,6 +363,36 @@ subroutine disp_gradient_latp &
+    end do
+    !$omp end parallel do
+ 
++   if (present(pair_energies)) then
++      pair_energies(:, :) = 0.0_wp
++      do iat = 1, len(mol)
++         ati = mol%at(iat)
++         do jat = 1, iat
++            atj = mol%at(jat)
++            r4r2ij = 3*r4r2(ati)*r4r2(atj)
++            r0 = par%a1*sqrt(r4r2ij) + par%a2
++            do itr = 1, size(trans, dim=2)
++               rij = mol%xyz(:, iat) - mol%xyz(:, jat) - trans(:, itr)
++               r2 = sum(rij**2)
++               if (r2 > cutoff2 .or. r2 < 1.0e-10_wp) cycle
++               r = sqrt(r2)
++               call smooth_cutoff(r, cutoff, swidth, sw, dswdr)
++               if (sw <= 0.0_wp) cycle
++               t6 = 1._wp/(r2**3+r0**6)
++               t8 = 1._wp/(r2**4+r0**8)
++               t10 = 1._wp/(r2**5+r0**10)
++               disp = sw * (par%s6*t6 + par%s8*r4r2ij*t8 &
++                  &  + par%s10*49.0_wp/40.0_wp*r4r2ij**2*t10)
++               dE = -c6(iat, jat)*disp * 0.5_wp
++               pair_energies(iat, jat) = pair_energies(iat, jat) + dE
++               if (iat /= jat) then
++                  pair_energies(jat, iat) = pair_energies(jat, iat) + dE
++               end if
++            end do
++         end do
++      end do
++   end if
++
+ end subroutine disp_gradient_latp
+ 
+ 
+diff --git a/src/disp/dftd4.F90 b/src/disp/dftd4.F90
+index 427bd47..45bc527 100644
+--- a/src/disp/dftd4.F90
++++ b/src/disp/dftd4.F90
+@@ -846,6 +846,57 @@ function edisp_scc(dispm,nat,ndim,at,itbl,q,g_a,g_c,wdispmat,gw) result(ed)
+ end function edisp_scc
+ 
+ 
++pure subroutine edisp_scc_pair(dispm,nat,ndim,at,itbl,q,g_a,g_c,wdispmat,gw,pair_energies)
++   type(TDispersionModel), intent(in) :: dispm
++   integer, intent(in)  :: nat
++   integer, intent(in)  :: ndim
++   integer, intent(in)  :: at(:)
++   integer, intent(in)  :: itbl(:)
++   real(wp),intent(in)  :: q(:)
++   real(wp),intent(in)  :: g_a,g_c
++   real(wp),intent(in)  :: wdispmat(:,:)
++   real(wp),intent(in)  :: gw(:)
++   real(wp),intent(out) :: pair_energies(:,:)
++
++   integer  :: iat,jat,ii,jj,k,l,ati,atj
++   real(wp) :: iz,acc
++   real(wp),parameter   :: gw_cut = 0.0_wp
++   real(wp),allocatable :: zetavec(:)
++
++   allocate(zetavec(ndim))
++   zetavec = 0.0_wp
++   pair_energies(:, :) = 0.0_wp
++
++   do iat = 1, nat
++      k = itbl(iat)
++      ati = at(iat)
++      iz = zeff(ati)
++      do ii = 1, dispm%nref(ati)
++         if (gw(k+ii).lt.gw_cut) cycle
++         zetavec(k+ii) = zeta(g_a,gam(ati)*g_c,dispm%q(ii,ati)+iz,q(iat)+iz)
++      enddo
++   enddo
++
++   do iat = 1, nat
++      k = itbl(iat)
++      ati = at(iat)
++      do jat = 1, iat
++         l = itbl(jat)
++         atj = at(jat)
++         acc = 0.0_wp
++         do ii = 1, dispm%nref(ati)
++            do jj = 1, dispm%nref(atj)
++               acc = acc + zetavec(k+ii) * wdispmat(k+ii, l+jj) * zetavec(l+jj)
++            end do
++         end do
++         acc = 0.5_wp * acc
++         pair_energies(iat, jat) = acc
++         pair_energies(jat, iat) = acc
++      end do
++   end do
++end subroutine edisp_scc_pair
++
++
+ ! --- PBC
+ subroutine pbc_d4(dispm,nat,ndim,at,wf,g_a,g_c,covcn,gw,refc6)
+    type(TDispersionModel), intent(in) :: dispm
+@@ -1606,7 +1657,7 @@ end subroutine atm_gradient_neigh
+ subroutine d4_full_gradient_latp &
+       & (mol, dispm, trans, par, g_a, g_c, wf, cutoff, cutoff3, &
+       &  cn, dcndr, dcndL, q, dqdr, dqdL, energy, gradient, sigma, e2, e3, &
+-      &  width, width3)
++      &  width, width3, e3_atom)
+    use xtb_type_molecule
+    use xtb_type_neighbourlist
+    use xtb_type_param
+@@ -1672,6 +1723,9 @@ subroutine d4_full_gradient_latp &
+    !> Width of the smooth cutoff for threebody interactions, default is a hard cutoff
+    real(wp), intent(in), optional :: width3
+ 
++   !> Optional atomic 3-body ATM dispersion energies (Hartree)
++   real(wp), intent(out), optional :: e3_atom(:)
++
+    integer :: nat, max_ref
+ 
+    real(wp), allocatable :: zetavec(:, :), zetadcn(:, :), zetadq(:, :)
+@@ -1708,6 +1762,7 @@ subroutine d4_full_gradient_latp &
+ #endif
+    end if
+    if (present(e3)) e3 = sum(energies3)
++   if (present(e3_atom)) e3_atom(:nat) = energies3(:nat)
+ 
+    call mctc_gemv(dcndr, dEdcn, gradient, beta=1.0_wp)
+    if (present(dqdr)) then
+@@ -1727,7 +1782,7 @@ end subroutine d4_full_gradient_latp
+ !  periodicity due to the static neighbourlist.
+ subroutine d4_gradient_latp &
+       & (mol, dispm, trans, par, g_a, g_c, wf, cutoff, &
+-      &  cn, dcndr, dcndL, q, dqdr, dqdL, energy, gradient, sigma)
++      &  cn, dcndr, dcndL, q, dqdr, dqdL, energy, gradient, sigma, pair_energies)
+    use xtb_type_molecule
+    use xtb_type_neighbourlist
+    use xtb_type_param
+@@ -1781,6 +1836,9 @@ subroutine d4_gradient_latp &
+    !> Stress tensor resulting from dispersion interactions.
+    real(wp), intent(inout) :: sigma(:, :)
+ 
++   !> Optional symmetric pairwise dispersion energy matrix (Hartree)
++   real(wp), intent(out), optional :: pair_energies(:, :)
++
+    integer :: nat, max_ref
+ 
+    real(wp), allocatable :: zetavec(:, :), zetadcn(:, :), zetadq(:, :)
+@@ -1802,7 +1860,7 @@ subroutine d4_gradient_latp &
+       & c6, dc6dcn, dc6dq)
+ 
+    call disp_gradient_latp(mol, trans, cutoff, par, sqrtZr4r2, c6, dc6dcn, dc6dq, &
+-      & energies, gradient, sigma, dEdcn, dEdq)
++      & energies, gradient, sigma, dEdcn, dEdq, pair_energies=pair_energies)
+ 
+    call mctc_gemv(dcndr, dEdcn, gradient, beta=1.0_wp)
+    if (present(dqdr)) then
+@@ -1820,7 +1878,7 @@ end subroutine d4_gradient_latp
+ 
+ subroutine disp_gradient_latp &
+       & (mol, trans, cutoff, par, r4r2, c6, dc6dcn, dc6dq, &
+-      &  energies, gradient, sigma, dEdcn, dEdq, width)
++      &  energies, gradient, sigma, dEdcn, dEdq, width, pair_energies)
+ 
+    !> Molecular Structure information.
+    type(TMolecule), intent(in) :: mol
+@@ -1858,6 +1916,9 @@ subroutine disp_gradient_latp &
+    !> Width of the smooth cutoff, default is a hard cutoff
+    real(wp), intent(in), optional :: width
+ 
++   !> Optional symmetric pairwise dispersion energy matrix (Hartree)
++   real(wp), intent(out), optional :: pair_energies(:, :)
++
+    integer :: iat, jat, nat, ati, atj, itr
+ 
+    real(wp) :: cutoff2, swidth, r, sw, dswdr
+@@ -1930,6 +1991,36 @@ subroutine disp_gradient_latp &
+    end do
+    !$omp end parallel do
+ 
++   if (present(pair_energies)) then
++      pair_energies(:, :) = 0.0_wp
++      do iat = 1, nat
++         ati = mol%at(iat)
++         do jat = 1, iat
++            atj = mol%at(jat)
++            r4r2ij = 3*r4r2(ati)*r4r2(atj)
++            r0 = par%a1*sqrt(r4r2ij) + par%a2
++            do itr = 1, size(trans, dim=2)
++               rij = mol%xyz(:, iat) - mol%xyz(:, jat) - trans(:, itr)
++               r2 = sum(rij**2)
++               if (r2 > cutoff2 .or. r2 < 1.0e-10_wp) cycle
++               r = sqrt(r2)
++               call smooth_cutoff(r, cutoff, swidth, sw, dswdr)
++               if (sw <= 0.0_wp) cycle
++               t6 = 1._wp/(r2**3+r0**6)
++               t8 = 1._wp/(r2**4+r0**8)
++               t10 = 1._wp/(r2**5+r0**10)
++               disp = sw * (par%s6*t6 + par%s8*r4r2ij*t8 &
++                  &  + par%s10*49.0_wp/40.0_wp*r4r2ij**2*t10)
++               dE = -c6(iat, jat)*disp * 0.5_wp
++               pair_energies(iat, jat) = pair_energies(iat, jat) + dE
++               if (iat /= jat) then
++                  pair_energies(jat, iat) = pair_energies(jat, iat) + dE
++               end if
++            end do
++         end do
++      end do
++   end if
++
+ end subroutine disp_gradient_latp
+ 
+ 
+diff --git a/src/eeq_model.f90 b/src/eeq_model.f90
+index 3d3f9fb..1f5bfe0 100644
+--- a/src/eeq_model.f90
++++ b/src/eeq_model.f90
+@@ -1019,7 +1019,7 @@ end subroutine eeq_chrgeq_core
+ !  Modified Version of eeq_chrgeq routine that reads also the chrgeq construct
+ ! ======================================================================
+ subroutine eeq_chrgeq_gbsa(mol,env,chrgeq,gbsa,cn,dcndr,q,dqdr, &
+-      &                    energy,gsolv,gradient,lverbose,lgrad,lcpq)
++      &                    energy,gsolv,gradient,lverbose,lgrad,lcpq,es_pair)
+ 
+    use xtb_mctc_convert
+ 
+@@ -1056,6 +1056,7 @@ subroutine eeq_chrgeq_gbsa(mol,env,chrgeq,gbsa,cn,dcndr,q,dqdr, &
+    real(wp),intent(inout) :: gsolv        ! electrostatic energy
+    real(wp),intent(inout) :: energy        ! electrostatic energy
+    real(wp),intent(inout) :: gradient(3,mol%n) ! molecular gradient of IES
++   real(wp),intent(out),optional :: es_pair(:,:) ! pure Coulomb EEQ pair energy matrix (Hartree)
+ !
+ ! ------------------------------------------------------------------------
+ !  charge model
+@@ -1207,6 +1208,15 @@ subroutine eeq_chrgeq_gbsa(mol,env,chrgeq,gbsa,cn,dcndr,q,dqdr, &
+    call mctc_symv(Amat, Xtmp, work, alpha=0.5_wp, beta=-1.0_wp)
+    es = mctc_dot(Xtmp, work)
+    energy = es + energy
++   if (present(es_pair)) then
++      es_pair(:, :) = 0.0_wp
++      do i = 1, mol%n
++         do j = 1, mol%n
++            es_pair(i, j) = 0.5_wp * q(i) * (Amat(i, j) - gbsa%bornMat(i, j)) * q(j)
++         end do
++         es_pair(i, i) = es_pair(i, i) - Xvec(i) * q(i)
++      end do
++   end if
+    if (lverbose) then
+       write(istdout,'(72("-"))')
+       write(istdout,'(1x,a,1x,f20.14)') &
+diff --git a/src/peeq_module.f90 b/src/peeq_module.f90
+index 5462d7f..b68f37a 100644
+--- a/src/peeq_module.f90
++++ b/src/peeq_module.f90
+@@ -182,6 +182,7 @@ subroutine peeq &
+    real(wp),allocatable, dimension(:)     :: dHdcn
+    real(wp),allocatable, dimension(:,:)   :: pew
+    real(wp),allocatable, dimension(:)     :: tmp
++   real(wp),allocatable :: epart_d4(:,:), epart_es(:,:), epart_srb(:,:)
+ 
+ ! ---------------------------------------
+ !  PEEQ WSC information
+@@ -360,9 +361,17 @@ subroutine peeq &
+    call getCoordinationNumber(mol, trans, 40.0_wp, cnType%cov, &
+       & ccn, dccndr, dccndL)
+    call latp%getLatticePoints(trans, 60.0_wp)
+-   call d4_gradient(mol, xtbData%dispersion%dispm, trans, xtbData%dispersion%dpar, &
+-      & xtbData%dispersion%g_a, xtbData%dispersion%g_c, xtbData%dispersion%wf, &
+-      & 60.0_wp, ccn, dccndr, dccndL, qeeq, dqdr, dqdL, ed, gradient, sigma)
++   if (wfn%rdkit_keep_epart) then
++      allocate(epart_d4(mol%n, mol%n), source=0.0_wp)
++      call d4_gradient(mol, xtbData%dispersion%dispm, trans, xtbData%dispersion%dpar, &
++         & xtbData%dispersion%g_a, xtbData%dispersion%g_c, xtbData%dispersion%wf, &
++         & 60.0_wp, ccn, dccndr, dccndL, qeeq, dqdr, dqdL, ed, gradient, sigma, &
++         & pair_energies=epart_d4)
++   else
++      call d4_gradient(mol, xtbData%dispersion%dispm, trans, xtbData%dispersion%dpar, &
++         & xtbData%dispersion%g_a, xtbData%dispersion%g_c, xtbData%dispersion%wf, &
++         & 60.0_wp, ccn, dccndr, dccndL, qeeq, dqdr, dqdL, ed, gradient, sigma)
++   end if
+ 
+    call env%check(exitRun)
+    if (exitRun) then
+@@ -418,8 +427,14 @@ subroutine peeq &
+    call gfn0_charge_model(chrgeq,mol%n,mol%at,xtbData%coulomb)
+    ! initialize electrostatic energy
+    if (allocated(gbsa)) then
+-      call eeq_chrgeq(mol,env,chrgeq,gbsa,cn,dcndr,qeeq,dqdr, &
+-         &            ees,gsolv,gradient,.false.,.true.,.true.)
++      if (wfn%rdkit_keep_epart) then
++         allocate(epart_es(mol%n, mol%n), source=0.0_wp)
++         call eeq_chrgeq(mol,env,chrgeq,gbsa,cn,dcndr,qeeq,dqdr, &
++            &            ees,gsolv,gradient,.false.,.true.,.true.,es_pair=epart_es)
++      else
++         call eeq_chrgeq(mol,env,chrgeq,gbsa,cn,dcndr,qeeq,dqdr, &
++            &            ees,gsolv,gradient,.false.,.true.,.true.)
++      end if
+    else
+       nid = maxval(mol%id)
+       allocate(idnum(nid))
+@@ -441,8 +456,14 @@ subroutine peeq &
+       call init(coulomb, env, mol, chargeWidth)
+       call init(eeq, env, xtbData%coulomb%electronegativity, &
+          & xtbData%coulomb%kcn, xtbData%coulomb%chemicalHardness, num=idnum)
+-      call eeq%chargeEquilibration(env, mol, coulomb, cn, dcndr, dcndL, &
+-         & ees, gradient, sigma, qat=qeeq, dqdr=dqdr, dqdL=dqdL)
++      if (wfn%rdkit_keep_epart) then
++         allocate(epart_es(mol%n, mol%n), source=0.0_wp)
++         call eeq%chargeEquilibration(env, mol, coulomb, cn, dcndr, dcndL, &
++            & ees, gradient, sigma, qat=qeeq, dqdr=dqdr, dqdL=dqdL, es_pair=epart_es)
++      else
++         call eeq%chargeEquilibration(env, mol, coulomb, cn, dcndr, dcndL, &
++            & ees, gradient, sigma, qat=qeeq, dqdr=dqdr, dqdL=dqdL)
++      end if
+    endif
+ 
+    call env%check(exitRun)
+@@ -548,7 +569,12 @@ subroutine peeq &
+    ! short ranged bond energy + gradient
+    if (allocated(xtbData%srb)) then
+       call latp%getLatticePoints(trans, sqrt(200.0_wp))
+-      call dsrb_grad(mol,xtbData%srb,cn,dcndr,dcndL,trans,esrb,gradient,sigma)
++      if (wfn%rdkit_keep_epart) then
++         allocate(epart_srb(mol%n, mol%n), source=0.0_wp)
++         call dsrb_grad(mol,xtbData%srb,cn,dcndr,dcndL,trans,esrb,gradient,sigma,pair_energies=epart_srb)
++      else
++         call dsrb_grad(mol,xtbData%srb,cn,dcndr,dcndL,trans,esrb,gradient,sigma)
++      end if
+    end if
+    !etot = ep + esrb; return
+    ! h0 gradient
+@@ -667,6 +693,94 @@ subroutine peeq &
+       wfn%rdkit_shell_l = basis%lsh(:basis%nshell)
+    end if
+ 
++   if (wfn%rdkit_keep_epart .and. .not.any(mol%pbc)) then
++      block
++         integer :: ii_e, jj_e, kk_e, ia_e, ja_e, izp_e, jzp_e
++         real(wp) :: val_e, r2_e, r1_e, den2_e, den4_e, alpha_e, repab_e, r2top34_e, de_e
++         real(wp) :: rij_e(3)
++
++         allocate(res%rdkit_epart_pairs(mol%n, mol%n, 7), source=0.0_wp)
++         allocate(res%rdkit_epart_atoms(mol%n, 4), source=0.0_wp)
++         res%rdkit_epart_globals = 0.0_wp
++         res%rdkit_epart_flags = 1 + 2 + 4 + 16 + 32 + 2048
++
++         ! Slot 1: zero-order electronic energy Tr_{AB}(P H0) in Hartree.
++         do ii_e = 1, basis%nao
++            ia_e = basis%aoat2(ii_e)
++            do jj_e = 1, ii_e - 1
++               ja_e = basis%aoat2(jj_e)
++               kk_e = jj_e + ii_e * (ii_e - 1) / 2
++               val_e = wfn%P(jj_e, ii_e) * H0(kk_e) * evtoau
++               res%rdkit_epart_pairs(ia_e, ja_e, 1) = res%rdkit_epart_pairs(ia_e, ja_e, 1) + val_e
++               res%rdkit_epart_pairs(ja_e, ia_e, 1) = res%rdkit_epart_pairs(ja_e, ia_e, 1) + val_e
++            end do
++            kk_e = ii_e + ii_e * (ii_e - 1) / 2
++            val_e = wfn%P(ii_e, ii_e) * H0(kk_e) * evtoau
++            res%rdkit_epart_pairs(ia_e, ia_e, 1) = res%rdkit_epart_pairs(ia_e, ia_e, 1) + val_e
++         end do
++
++         ! Slot 2: GFN0 short-range nuclear repulsion (non-PBC, rthr=1600 Bohr^2).
++         do ia_e = 1, mol%n
++            izp_e = mol%at(ia_e)
++            do ja_e = 1, ia_e - 1
++               jzp_e = mol%at(ja_e)
++               rij_e = mol%xyz(:, ia_e) - mol%xyz(:, ja_e)
++               r2_e = sum(rij_e**2)
++               if (r2_e > 1600.0_wp .or. r2_e < 1.0e-6_wp) cycle
++               r1_e = sqrt(r2_e)
++               den2_e = (xtbData%repulsion%electronegativity(izp_e) &
++                  & - xtbData%repulsion%electronegativity(jzp_e))**2
++               den4_e = den2_e**2
++               alpha_e = sqrt(xtbData%repulsion%alpha(izp_e) * xtbData%repulsion%alpha(jzp_e)) &
++                  & * (1.0_wp + (0.01_wp * den2_e + 0.01_wp * den4_e) * xtbData%repulsion%enScale)
++               repab_e = xtbData%repulsion%zeff(izp_e) * xtbData%repulsion%zeff(jzp_e)
++               r2top34_e = r2_e**0.75_wp
++               de_e = 0.5_wp * exp(-alpha_e * r2top34_e) * repab_e / r1_e
++               res%rdkit_epart_pairs(ia_e, ja_e, 2) = de_e
++               res%rdkit_epart_pairs(ja_e, ia_e, 2) = de_e
++            end do
++         end do
++
++         ! Slot 3: GFN0 pure Coulomb EEQ electrostatics (without solvation).
++         if (allocated(epart_es)) then
++            res%rdkit_epart_pairs(:, :, 3) = epart_es
++         end if
++
++         ! Slot 5: GFN0 2-body D4 dispersion.
++         if (allocated(epart_d4)) then
++            res%rdkit_epart_pairs(:, :, 5) = epart_d4
++         end if
++
++         ! Slot 6: GFN0 short-range bond correction (SRB).
++         if (allocated(epart_srb)) then
++            res%rdkit_epart_pairs(:, :, 6) = epart_srb
++         end if
++
++         ! Solvation terms (ALPB/GBSA) for GFN0.
++         if (allocated(gbsa)) then
++            res%rdkit_epart_flags = res%rdkit_epart_flags + 64 + 512 + 1024 + 4096
++            res%rdkit_epart_atoms(:, 3) = gbsa%sasa(:mol%n) * gbsa%gamsasa(:mol%n)
++            if (gbsa%lhb) then
++               do ia_e = 1, mol%n
++                  res%rdkit_epart_atoms(ia_e, 4) = gbsa%hbw(ia_e) * (wfn%q(ia_e)**2)
++               end do
++            end if
++            do ia_e = 1, mol%n
++               do ja_e = 1, mol%n
++                  res%rdkit_epart_pairs(ia_e, ja_e, 7) = 0.5_wp * wfn%q(ia_e) &
++                     & * gbsa%bornMat(ia_e, ja_e) * wfn%q(ja_e)
++               end do
++               res%rdkit_epart_pairs(ia_e, ia_e, 7) = res%rdkit_epart_pairs(ia_e, ia_e, 7) &
++                  & - res%rdkit_epart_atoms(ia_e, 4)
++            end do
++            res%rdkit_epart_globals(2) = gbsa%gshift
++         end if
++
++         res%rdkit_epart_globals(1) = ga + gb
++         res%rdkit_has_epart = .true.
++      end block
++   end if
++
+    if (profile.and.pr) call timer%write(env%unit,'EHT')
+ 
+ end associate
+@@ -736,7 +850,7 @@ pure subroutine drep_grad(repData,mol,trans,erep,gradient,sigma)
+ end subroutine drep_grad
+ 
+ ! short-ranged bond correction
+-subroutine dsrb_grad(mol,srb,cn,dcndr,dcndL,trans,esrb,gradient,sigma)
++subroutine dsrb_grad(mol,srb,cn,dcndr,dcndL,trans,esrb,gradient,sigma,pair_energies)
+ 
+    use xtb_type_param
+    use xtb_type_molecule
+@@ -757,6 +871,7 @@ subroutine dsrb_grad(mol,srb,cn,dcndr,dcndL,trans,esrb,gradient,sigma)
+    real(wp), intent(in) :: cn(:)
+    real(wp), intent(in) :: dcndr(:,:,:)
+    real(wp), intent(in) :: dcndL(:,:,:)
++   real(wp), intent(out), optional :: pair_energies(:,:)
+ 
+    integer :: i,j,k,wsAt
+    integer :: iat,jat,ati,atj
+@@ -777,6 +892,7 @@ subroutine dsrb_grad(mol,srb,cn,dcndr,dcndL,trans,esrb,gradient,sigma)
+ 
+    ! initialize
+    esrb = 0.0_wp
++   if (present(pair_energies)) pair_energies(:, :) = 0.0_wp
+ 
+    w = 1.0_wp
+ 
+@@ -805,6 +921,14 @@ subroutine dsrb_grad(mol,srb,cn,dcndr,dcndL,trans,esrb,gradient,sigma)
+          expterm = srb%prefactor*exp(-pre*dr**2)
+          ! save SRB energy
+          esrb = esrb + expterm * w
++         if (present(pair_energies)) then
++            if (iat == jat) then
++               pair_energies(iat, iat) = pair_energies(iat, iat) + expterm * w
++            else
++               pair_energies(iat, jat) = pair_energies(iat, jat) + 0.5_wp * expterm * w
++               pair_energies(jat, iat) = pair_energies(jat, iat) + 0.5_wp * expterm * w
++            end if
++         end if
+          dtmp = 2.0_wp*pre*dr*expterm * w
+          gradient(:,iat) = gradient(:,iat) - dtmp/rab * rij
+          gradient(:,jat) = gradient(:,jat) + dtmp/rab * rij
+diff --git a/src/scc_core.f90 b/src/scc_core.f90
+index c00303e..8670080 100644
+--- a/src/scc_core.f90
++++ b/src/scc_core.f90
+@@ -265,7 +265,7 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
+       &        H0,H,S,dpint,qpint,P,ies, &
+       &        maxiter,startpdiag,scfconv,qconv, &
+       &        minpr,pr, &
+-      &        fail,jter,rdkit_values)
++      &        fail,jter,rdkit_values,rdkit_fermi_entropy)
+    use xtb_mctc_convert, only : autoev,evtoau
+ 
+    use xtb_disp_dftd4,  only: disppot,edisp_scc
+@@ -387,6 +387,7 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
+    type(TxTBCoulomb), intent(inout) :: ies
+ 
+    real(wp), intent(out), optional :: rdkit_values(4)
++   real(wp), intent(out), optional :: rdkit_fermi_entropy
+    integer, intent(inout) :: jter
+ !! ------------------------------------------------------------------------
+ !  local variables
+@@ -412,8 +413,11 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
+    m_occ = 0
+ 
+    converged = .false.
++   ga = 0.0_wp
++   gb = 0.0_wp
+    ! number of iterations for this iterator
+    if (present(rdkit_values)) rdkit_values = -1.0_wp
++   if (present(rdkit_fermi_entropy)) rdkit_fermi_entropy = 0.0_wp
+    thisiter = maxiter - jter
+ 
+    damp = damp0
+@@ -635,6 +639,7 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
+    end if
+ 
+    jter = jter + min(iter,thisiter)
++   if (present(rdkit_fermi_entropy)) rdkit_fermi_entropy = ga + gb
+    fail = .not.converged
+ 
+ end subroutine scc
+diff --git a/src/scf_module.F90 b/src/scf_module.F90
+index bfa4789..b15e563 100644
+--- a/src/scf_module.F90
++++ b/src/scf_module.F90
+@@ -84,7 +84,7 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
+    use xtb_aespot,    only : setdqlist,get_radcn,setvsdq, &
+    &                     mmomgabzero,mmompop,molmom
+    use xtb_disp_dftd4, only: build_wdispmat,d4dim,d4,disppot,p_refq_gfn2xtb, &
+-   &                     mdisp,prmolc6,edisp_scc,d4_gradient
++   &                     mdisp,prmolc6,edisp_scc,edisp_scc_pair,d4_gradient
+    use xtb_disp_ncoord,    only : dncoord_gfn,ncoord_d4,dncoord_d3
+    use xtb_embedding, only : read_pcem,jpot_pcem_gfn1,jpot_pcem_gfn2
+    use xtb_aespot,    only : dradcn,aniso_grad,setdvsdq
+@@ -231,6 +231,9 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
+ 
+ !  broyden stuff
+    logical  :: broy
++   real(wp) :: e_fermi_ent
++   real(wp), allocatable :: epart_d3(:, :)
++   real(wp), allocatable :: epart_e3(:)
+ 
+ ! ------------------------------------------------------------------------
+ !  initialization
+@@ -243,6 +246,7 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
+ 
+    dipol= 0.0_wp
+    eaes = 0.0_wp
++   e_fermi_ent = 0.0_wp
+    gsolv= 0.0_wp
+    epol = 0.0_wp
+    ees  = 0.0_wp
+@@ -527,9 +531,17 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
+    ! dispersion (DFT-D type correction)
+    call latp%getLatticePoints(trans, 60.0_wp)
+    if (xtbData%level == 1) then
+-      call d3_gradient &
+-         & (mol, trans, xtbData%dispersion%dpar, 4.0_wp, 50.0_wp, &
+-         &  cn, dcndr, dcndL, ed, gradient, sigma, width=disp_width)
++      if (wfn%rdkit_keep_epart) then
++         allocate(epart_d3(mol%n, mol%n), source=0.0_wp)
++         call d3_gradient &
++            & (mol, trans, xtbData%dispersion%dpar, 4.0_wp, 50.0_wp, &
++            &  cn, dcndr, dcndL, ed, gradient, sigma, width=disp_width, &
++            &  pair_energies=epart_d3)
++      else
++         call d3_gradient &
++            & (mol, trans, xtbData%dispersion%dpar, 4.0_wp, 50.0_wp, &
++            &  cn, dcndr, dcndL, ed, gradient, sigma, width=disp_width)
++      end if
+    else
+       allocate(scD4)
+       call init(scD4, xtbData%dispersion, mol, width=disp_width)
+@@ -631,7 +643,7 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
+       &     H0,wfn%C,S,dpint,qpint,wfn%P,ies, &
+       &     maxiter,startpdiag,scfconv,qconv, &
+       &     minpr,pr, &
+-      &     fail,jter,res%rdkit_scf_values)
++      &     fail,jter,res%rdkit_scf_values,e_fermi_ent)
+ 
+    !$acc exit data delete(s, dpint, qpint)
+ 
+@@ -750,11 +762,20 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
+          & cn, dcndr, dcndL)
+       call latp%getLatticePoints(trans, 60.0_wp)
+       dum = 0.0_wp
+-      call d4_gradient(mol, xtbData%dispersion%dispm, trans, &
+-         &  xtbData%dispersion%dpar, scD4%g_a, scD4%g_c, &
+-         &  scD4%wf, 50.0_wp, 25.0_wp, cn, dcndr, dcndL, wfn%q, &
+-         &  energy=dum, gradient=gradient, sigma=sigma, e3=embd, &
+-         &  width=disp_width, width3=disp_width)
++      if (wfn%rdkit_keep_epart) then
++         allocate(epart_e3(mol%n), source=0.0_wp)
++         call d4_gradient(mol, xtbData%dispersion%dispm, trans, &
++            &  xtbData%dispersion%dpar, scD4%g_a, scD4%g_c, &
++            &  scD4%wf, 50.0_wp, 25.0_wp, cn, dcndr, dcndL, wfn%q, &
++            &  energy=dum, gradient=gradient, sigma=sigma, e3=embd, &
++            &  width=disp_width, width3=disp_width, e3_atom=epart_e3)
++      else
++         call d4_gradient(mol, xtbData%dispersion%dispm, trans, &
++            &  xtbData%dispersion%dpar, scD4%g_a, scD4%g_c, &
++            &  scD4%wf, 50.0_wp, 25.0_wp, cn, dcndr, dcndL, wfn%q, &
++            &  energy=dum, gradient=gradient, sigma=sigma, e3=embd, &
++            &  width=disp_width, width3=disp_width)
++      end if
+    endif
+ 
+    ! ------------------------------------------------------------------------
+@@ -970,6 +991,196 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
+       wfn%rdkit_shell_l = basis%lsh(:basis%nshell)
+    end if
+ 
++   if (wfn%rdkit_keep_epart .and. .not.any(mol%pbc)) then
++      block
++         integer, parameter :: idx3(3, 3) = reshape([1, 2, 4, 2, 3, 5, 4, 5, 6], [3, 3])
++         integer :: ii_e, jj_e, kk_e, ll_e, kl_e, ia_e, ja_e, izp_e, jzp_e
++         integer :: ish_e, jsh_e, x_e, aa_e, b_e
++         real(wp) :: val_e, r2_e, r1_e, alpha_e, zeff_e, kexp_e, de_e
++         real(wp) :: rij_e(3), ed_e, eq_e, edd_e, tt_e, tt3_e
++         real(wp) :: cc_e, r0ax_e, d2ax_e, d2bx_e, d2ab_e, rax_e, xy_e, term_e, aterm_e
++         real(wp) :: t13_e, t14_e, lj2_e, dxa_e(3), dxb_e(3), dba_e(3)
++
++         allocate(res%rdkit_epart_pairs(mol%n, mol%n, 7), source=0.0_wp)
++         allocate(res%rdkit_epart_atoms(mol%n, 4), source=0.0_wp)
++         res%rdkit_epart_globals = 0.0_wp
++         res%rdkit_epart_flags = 1 + 2 + 4 + 16 + 2048
++
++         ! Slot 1: zero-order electronic energy Tr_{AB}(P H0) in Hartree (no ES double-counting).
++         do ii_e = 1, basis%nao
++            ia_e = basis%aoat2(ii_e)
++            do jj_e = 1, ii_e - 1
++               ja_e = basis%aoat2(jj_e)
++               kk_e = jj_e + ii_e * (ii_e - 1) / 2
++               val_e = wfn%P(jj_e, ii_e) * H0(kk_e) * evtoau
++               res%rdkit_epart_pairs(ia_e, ja_e, 1) = res%rdkit_epart_pairs(ia_e, ja_e, 1) + val_e
++               res%rdkit_epart_pairs(ja_e, ia_e, 1) = res%rdkit_epart_pairs(ja_e, ia_e, 1) + val_e
++            end do
++            kk_e = ii_e + ii_e * (ii_e - 1) / 2
++            val_e = wfn%P(ii_e, ii_e) * H0(kk_e) * evtoau
++            res%rdkit_epart_pairs(ia_e, ia_e, 1) = res%rdkit_epart_pairs(ia_e, ia_e, 1) + val_e
++         end do
++
++         ! Slot 2: short-range nuclear repulsion (non-PBC, cutoff=25.0 Bohr).
++         do ia_e = 1, mol%n
++            izp_e = mol%at(ia_e)
++            do ja_e = 1, ia_e - 1
++               jzp_e = mol%at(ja_e)
++               rij_e = mol%xyz(:, ia_e) - mol%xyz(:, ja_e)
++               r2_e = sum(rij_e**2)
++               if (r2_e > 625.0_wp .or. r2_e < 1.0e-8_wp) cycle
++               r1_e = sqrt(r2_e)
++               alpha_e = sqrt(xtbData%repulsion%alpha(izp_e) * xtbData%repulsion%alpha(jzp_e))
++               zeff_e = xtbData%repulsion%zeff(izp_e) * xtbData%repulsion%zeff(jzp_e)
++               if (izp_e > 2 .or. jzp_e > 2) then
++                  kexp_e = xtbData%repulsion%kExp
++               else
++                  kexp_e = xtbData%repulsion%kExpLight
++               end if
++               de_e = 0.5_wp * zeff_e * exp(-alpha_e * (r1_e**kexp_e)) / (r1_e**xtbData%repulsion%rExp)
++               res%rdkit_epart_pairs(ia_e, ja_e, 2) = de_e
++               res%rdkit_epart_pairs(ja_e, ia_e, 2) = de_e
++            end do
++         end do
++
++         ! Slot 3: isotropic SCC electrostatics (2nd order shell Coulomb + 3rd order onsite Hubbard).
++         do ish_e = 1, basis%nshell
++            ia_e = basis%ash(ish_e)
++            do jsh_e = 1, basis%nshell
++               ja_e = basis%ash(jsh_e)
++               ii_e = max(ish_e, jsh_e)
++               jj_e = min(ish_e, jsh_e)
++               val_e = 0.5_wp * wfn%qsh(ish_e) * ies%jmat(ii_e, jj_e) * wfn%qsh(jsh_e)
++               res%rdkit_epart_pairs(ia_e, ja_e, 3) = res%rdkit_epart_pairs(ia_e, ja_e, 3) + val_e
++            end do
++         end do
++         if (allocated(ies%thirdOrder%atomicGam)) then
++            do ia_e = 1, mol%n
++               res%rdkit_epart_pairs(ia_e, ia_e, 3) = res%rdkit_epart_pairs(ia_e, ia_e, 3) &
++                  & + (wfn%q(ia_e)**3) * ies%thirdOrder%atomicGam(ia_e) / 3.0_wp
++            end do
++         end if
++         if (allocated(ies%thirdOrder%shellGam)) then
++            do ish_e = 1, basis%nshell
++               ia_e = basis%ash(ish_e)
++               res%rdkit_epart_pairs(ia_e, ia_e, 3) = res%rdkit_epart_pairs(ia_e, ia_e, 3) &
++                  & + (wfn%qsh(ish_e)**3) * ies%thirdOrder%shellGam(ish_e) / 3.0_wp
++            end do
++         end if
++
++         ! Slot 4 & Atom slot 1: GFN2 anisotropic multipole ES and onsite anisotropic XC.
++         if (allocated(xtbData%multipole)) then
++            res%rdkit_epart_flags = res%rdkit_epart_flags + 8 + 128
++            do ia_e = 1, mol%n
++               tt_e = sum(wfn%dipm(1:3, ia_e)**2)
++               tt3_e = 0.0_wp
++               do kk_e = 1, 3
++                  do ll_e = 1, 3
++                     kl_e = idx3(ll_e, kk_e)
++                     tt3_e = tt3_e + wfn%qp(kl_e, ia_e)**2
++                  end do
++               end do
++               res%rdkit_epart_atoms(ia_e, 1) = xtbData%multipole%dipKernel(mol%at(ia_e)) * tt_e &
++                  & + xtbData%multipole%quadKernel(mol%at(ia_e)) * tt3_e
++            end do
++            do ia_e = 1, mol%n
++               do ja_e = 1, ia_e - 1
++                  rij_e = mol%xyz(1:3, ja_e) - mol%xyz(1:3, ia_e)
++                  r2_e = sum(rij_e**2)
++                  ed_e = 0.0_wp
++                  eq_e = 0.0_wp
++                  edd_e = 0.0_wp
++                  do kk_e = 1, 3
++                     ed_e = ed_e + wfn%q(ja_e) * wfn%dipm(kk_e, ia_e) * rij_e(kk_e)
++                     ed_e = ed_e - wfn%dipm(kk_e, ja_e) * wfn%q(ia_e) * rij_e(kk_e)
++                     do ll_e = 1, 3
++                        kl_e = idx3(ll_e, kk_e)
++                        tt_e = rij_e(ll_e) * rij_e(kk_e)
++                        eq_e = eq_e + wfn%q(ja_e) * wfn%qp(kl_e, ia_e) * tt_e
++                        eq_e = eq_e + wfn%qp(kl_e, ja_e) * wfn%q(ia_e) * tt_e
++                        edd_e = edd_e - wfn%dipm(kk_e, ja_e) * wfn%dipm(ll_e, ia_e) * 3.0_wp * tt_e
++                     end do
++                     edd_e = edd_e + wfn%dipm(kk_e, ja_e) * wfn%dipm(kk_e, ia_e) * r2_e
++                  end do
++                  val_e = 0.5_wp * (ed_e * aes%gab3(ja_e, ia_e) + (eq_e + edd_e) * aes%gab5(ja_e, ia_e))
++                  res%rdkit_epart_pairs(ia_e, ja_e, 4) = val_e
++                  res%rdkit_epart_pairs(ja_e, ia_e, 4) = val_e
++               end do
++            end do
++         end if
++
++         ! Slot 5 & Atom slot 2: 2-body dispersion (scD4 or D3) and GFN2 3-body ATM dispersion.
++         if (allocated(scD4)) then
++            call edisp_scc_pair(scD4%dispm, mol%n, scD4%ndim, mol%at, scD4%itbl, wfn%q, &
++               & scD4%g_a, scD4%g_c, scD4%dispmat, scD4%gweight, res%rdkit_epart_pairs(:, :, 5))
++            if (allocated(epart_e3)) then
++               res%rdkit_epart_atoms(:, 2) = epart_e3
++               res%rdkit_epart_flags = res%rdkit_epart_flags + 256
++            end if
++         else if (allocated(epart_d3)) then
++            res%rdkit_epart_pairs(:, :, 5) = epart_d3
++         end if
++
++         ! Slot 6: GFN1 halogen bond B-X...A assigned to halogen-acceptor pair (X, A).
++         if (allocated(xtbData%halogen)) then
++            res%rdkit_epart_flags = res%rdkit_epart_flags + 32
++            lj2_e = 0.5_wp * ljexp
++            do kk_e = 1, nxb
++               x_e = xblist(1, kk_e)
++               aa_e = xblist(2, kk_e)
++               b_e = xblist(3, kk_e)
++               izp_e = mol%at(x_e)
++               jzp_e = mol%at(aa_e)
++               cc_e = xtbData%halogen%bondStrength(izp_e)
++               r0ax_e = xtbData%halogen%radScale * (xtbData%halogen%atomicRad(izp_e) &
++                  & + xtbData%halogen%atomicRad(jzp_e))
++               dxa_e = mol%xyz(:, aa_e) - mol%xyz(:, x_e)
++               dxb_e = mol%xyz(:, b_e) - mol%xyz(:, x_e)
++               dba_e = mol%xyz(:, aa_e) - mol%xyz(:, b_e)
++               d2ax_e = sum(dxa_e**2)
++               d2bx_e = sum(dxb_e**2)
++               d2ab_e = sum(dba_e**2)
++               rax_e = sqrt(d2ax_e)
++               xy_e = sqrt(d2bx_e * d2ax_e)
++               term_e = (d2bx_e + d2ax_e - d2ab_e) / xy_e
++               aterm_e = (0.5_wp - 0.25_wp * term_e)**6
++               t13_e = r0ax_e / rax_e
++               t14_e = t13_e**ljexp
++               val_e = 0.5_wp * aterm_e * cc_e * (t14_e - xtbData%halogen%dampingPar * (t13_e**lj2_e)) &
++                  & / (1.0_wp + t14_e)
++               res%rdkit_epart_pairs(x_e, aa_e, 6) = res%rdkit_epart_pairs(x_e, aa_e, 6) + val_e
++               res%rdkit_epart_pairs(aa_e, x_e, 6) = res%rdkit_epart_pairs(aa_e, x_e, 6) + val_e
++            end do
++         end if
++
++         ! Solvation terms (ALPB/GBSA): g_born pair matrix, g_sasa & g_hb atomic vectors, g_shift scalar.
++         if (allocated(solvation)) then
++            select type(solvation)
++            type is (TBorn)
++               res%rdkit_epart_flags = res%rdkit_epart_flags + 64 + 512 + 1024 + 4096
++               res%rdkit_epart_atoms(:, 3) = solvation%sasa(:mol%n) * solvation%gamsasa(:mol%n)
++               if (solvation%lhb) then
++                  do ia_e = 1, mol%n
++                     res%rdkit_epart_atoms(ia_e, 4) = solvation%hbw(ia_e) * (cm5(ia_e)**2)
++                  end do
++               end if
++               do ia_e = 1, mol%n
++                  do ja_e = 1, mol%n
++                     res%rdkit_epart_pairs(ia_e, ja_e, 7) = 0.5_wp * cm5(ia_e) &
++                        & * solvation%bornMat(ia_e, ja_e) * cm5(ja_e)
++                  end do
++                  res%rdkit_epart_pairs(ia_e, ia_e, 7) = res%rdkit_epart_pairs(ia_e, ia_e, 7) &
++                     & - res%rdkit_epart_atoms(ia_e, 4)
++               end do
++               res%rdkit_epart_globals(2) = solvation%gshift
++            end select
++         end if
++
++         res%rdkit_epart_globals(1) = e_fermi_ent
++         res%rdkit_has_epart = .true.
++      end block
++   end if
++
+ end subroutine scf
+ 
+ 
+diff --git a/src/type/data.F90 b/src/type/data.F90
+index 8dc2940..75db4c7 100644
+--- a/src/type/data.F90
++++ b/src/type/data.F90
+@@ -74,6 +74,11 @@ module xtb_type_data
+       real(wp) :: rdkit_molc8 = 0.0_wp
+       real(wp), allocatable :: rdkit_alpha_atom(:)
+       real(wp), allocatable :: rdkit_c6_atom(:)
++      logical :: rdkit_has_epart = .false.
++      integer :: rdkit_epart_flags = 0
++      real(wp), allocatable :: rdkit_epart_pairs(:, :, :)
++      real(wp), allocatable :: rdkit_epart_atoms(:, :)
++      real(wp) :: rdkit_epart_globals(2) = 0.0_wp
+       real(wp) :: e_atom = 0.0_wp
+       real(wp) :: e_elec = 0.0_wp
+       real(wp) :: e_total = 0.0_wp
+diff --git a/src/type/wavefunction.f90 b/src/type/wavefunction.f90
+index ffd4aad..6d7f52f 100644
+--- a/src/type/wavefunction.f90
++++ b/src/type/wavefunction.f90
+@@ -26,6 +26,7 @@ module xtb_type_wavefunction
+    type :: TWavefunction
+       ! Optional snapshot of the metric and spherical basis used with C.
+       logical :: rdkit_keep_basis = .false.
++      logical :: rdkit_keep_epart = .false.
+       real(wp), allocatable :: rdkit_overlap(:, :)
+       integer, allocatable :: rdkit_ao_atom(:), rdkit_ao_shell(:)
+       integer, allocatable :: rdkit_shell_atom(:), rdkit_shell_l(:)
+diff --git a/src/xtb/eeq.f90 b/src/xtb/eeq.f90
+index 21315b5..a8dcb35 100644
+--- a/src/xtb/eeq.f90
++++ b/src/xtb/eeq.f90
+@@ -238,7 +238,7 @@ end subroutine initENEquilibration
+ 
+ 
+ subroutine chargeEquilibration(self, env, mol, coulomb, cn, dcndr, dcndL, &
+-      & energy, gradient, sigma, qat, qsh, dqdr, dqdL)
++      & energy, gradient, sigma, qat, qsh, dqdr, dqdL, es_pair)
+ 
+    !> Source for error generation
+    character(len=*), parameter :: source = 'xtb_eeq_chargeEquilibration'
+@@ -285,6 +285,9 @@ subroutine chargeEquilibration(self, env, mol, coulomb, cn, dcndr, dcndL, &
+    !> Derivative of the partial charges w.r.t. strain derivatives
+    real(wp), intent(out), optional :: dqdL(:, :, :)
+ 
++   !> Optional symmetric pairwise EEQ electrostatic energy matrix (Hartree)
++   real(wp), intent(out), optional :: es_pair(:, :)
++
+    real(wp), allocatable :: jmat(:, :), inv(:, :)
+    real(wp), allocatable :: djdr(:, :, :), djdtr(:, :), djdL(:, :, :)
+    real(wp), allocatable :: xvec(:), qvec(:), dxdcn(:), shift(:)
+@@ -292,7 +295,7 @@ subroutine chargeEquilibration(self, env, mol, coulomb, cn, dcndr, dcndL, &
+ 
+    logical :: deriv, response, exitRun
+    integer :: nsh, ndim
+-   integer :: iat, ish, ii, iid
++   integer :: iat, jat, ish, jsh, ii, jj, iid
+    real(wp) :: tmp
+ 
+    deriv = present(gradient) .or. present(sigma)
+@@ -354,6 +357,23 @@ subroutine chargeEquilibration(self, env, mol, coulomb, cn, dcndr, dcndL, &
+       energy = energy + mctc_dot(qvec, shift)
+    end if
+ 
++   if (present(es_pair)) then
++      es_pair(:, :) = 0.0_wp
++      do iat = 1, mol%n
++         ii = coulomb%itbl(1, iat)
++         do ish = 1, coulomb%itbl(2, iat)
++            es_pair(iat, iat) = es_pair(iat, iat) - qvec(ii+ish) * xvec(ii+ish)
++            do jat = 1, mol%n
++               jj = coulomb%itbl(1, jat)
++               do jsh = 1, coulomb%itbl(2, jat)
++                  es_pair(iat, jat) = es_pair(iat, jat) &
++                     & + 0.5_wp * qvec(ii+ish) * jmat(ii+ish, jj+jsh) * qvec(jj+jsh)
++               end do
++            end do
++         end do
++      end do
++   end if
++
+    if (deriv .or. response) then
+       allocate(djdr(3, mol%n, ndim))
+       allocate(djdtr(3, ndim))

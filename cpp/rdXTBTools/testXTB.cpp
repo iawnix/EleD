@@ -230,7 +230,28 @@ int main() {
       RDKit::XTBTools::runMol(mol, intermediate, badRs);
     } catch (const std::invalid_argument &) { badRsRejected = true; }
     require(badRsRejected, "Negative realSpaceOccupationThreshold was not rejected");
-    std::cout << "C++ GFN2, GFN0 guard/state, properties ABI, real-space ABI, solvation, SCF failure recovery, and serialization passed\n";
+    // Exact tight-binding IQA energy-partitioning ABI checks.
+    require(before.energyPartitionExportVerified, "Energy-partition ABI was not verified");
+    require(before.energyPartitionFlags == 0, "Energy partition must be opt-in by default");
+    RDKit::XTBTools::XTBOptions epOpts = solvOpts;
+    epOpts.keepEnergyPartition = true;
+    RDKit::XTBTools::XTBResults epRes;
+    require(RDKit::XTBTools::runMol(mol, epRes, epOpts), "Solvated GFN2 energy partition failed");
+    auto sumVec = [](const std::vector<double> &v) {
+      double s = 0.0;
+      for (double x : v) s += x;
+      return s;
+    };
+    const double reconstructed =
+        sumVec(epRes.energyPartitionH0Hartree) + sumVec(epRes.energyPartitionRepHartree) +
+        sumVec(epRes.energyPartitionEsHartree) + sumVec(epRes.energyPartitionAesHartree) +
+        sumVec(epRes.energyPartitionDisp2BHartree) + sumVec(epRes.energyPartitionGBornHartree) +
+        sumVec(epRes.energyPartitionAxcAtomHartree) + sumVec(epRes.energyPartitionDisp3BAtomHartree) +
+        sumVec(epRes.energyPartitionGSasaAtomHartree) + sumVec(epRes.energyPartitionGHbAtomHartree) +
+        epRes.fermiEntropyEnergyHartree + epRes.energyPartitionGShiftHartree;
+    require(std::abs(reconstructed - epRes.totalEnergyHartree) < 1e-10,
+            "C++ energy partition failed exact total-energy conservation");
+    std::cout << "C++ GFN2, GFN0 guard/state, properties ABI, real-space ABI, energy-partition ABI, solvation, SCF failure recovery, and serialization passed\n";
     return 0;
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

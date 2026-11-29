@@ -167,6 +167,31 @@ def _as_result(result) -> XTBResults:
     else:
         fields.update(solvent=result.solvent, solvationModel=result.solvationModel,
                       solvationGrid=result.solvationGrid)
+    if getattr(result, 'energyPartitionRetained', False):
+        ep_flags = int(result.energyPartitionFlags)
+        metadata['energy_partition_api'] = 1
+        fields['energyPartitionFlags'] = ep_flags
+        for bit, attr, getter in (
+            (0, 'energyPartitionH0Hartree', 'GetH0EnergyMatrix'),
+            (1, 'energyPartitionRepHartree', 'GetRepulsionEnergyMatrix'),
+            (2, 'energyPartitionEsHartree', 'GetElectrostaticEnergyMatrix'),
+            (3, 'energyPartitionAesHartree', 'GetAnisotropicElectrostaticEnergyMatrix'),
+            (4, 'energyPartitionDisp2BHartree', 'GetDispersion2BEnergyMatrix'),
+            (5, 'energyPartitionXbHartree', 'GetHalogenBondEnergyMatrix'),
+            (6, 'energyPartitionGBornHartree', 'GetBornSolvationEnergyMatrix'),
+        ):
+            if ep_flags & (1 << bit):
+                fields[attr] = tuple(map(tuple, getattr(result, getter)()))
+        for bit, attr, getter in (
+            (7, 'energyPartitionAxcAtomHartree', 'GetAnisotropicXCEnergies'),
+            (8, 'energyPartitionDisp3BAtomHartree', 'GetDispersion3BEnergies'),
+            (9, 'energyPartitionGSasaAtomHartree', 'GetSASASolvationEnergies'),
+            (10, 'energyPartitionGHbAtomHartree', 'GetHBSolvationEnergies'),
+        ):
+            if ep_flags & (1 << bit):
+                fields[attr] = tuple(map(float, getattr(result, getter)()))
+        fields['fermiEntropyEnergyHartree'] = result.fermiEntropyEnergyHartree
+        fields['energyPartitionGShiftHartree'] = result.energyPartitionGShiftHartree
     energies = tuple(map(float, result.GetOrbitalEnergies()))
     occupations = tuple(map(float, result.GetOrbitalOccupancies()))
     homo, lumo = _frontier_energies(

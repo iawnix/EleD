@@ -38,6 +38,7 @@ constexpr const char *basisPatchSHA256 = "3c18bd5e5c418910e9873e915478458026dba6
 constexpr const char *scfPatchSHA256 = "d8db37846002ebc19ed6808356cbd83304cc1608915e69956c1a7afc174d18fd";
 constexpr const char *propertiesPatchSHA256 = "56ea1fab2c624e37f851ce3d59d11d73d1a9abd6f9553c5464983c36c07ff817";
 constexpr const char *realSpacePatchSHA256 = "3a83f515c689230b58ff161d93df5e95e9bdf430785e3983f9258f38303e6e11";
+constexpr const char *energyPartitionPatchSHA256 = "0d672164c5080b1ae82ff1f8add0a9dcbf6d99b1a151972721b8d1fb4e14a930";
 constexpr std::array<int, 32> validSolvationGrids = {
     6, 14, 26, 38, 50, 74, 86, 110, 146, 170, 194, 230, 266, 302, 350, 434,
     590, 770, 974, 1202, 1454, 1730, 2030, 2354, 2702, 3074, 3470, 3890, 4334, 4802, 5294, 5810};
@@ -89,6 +90,10 @@ struct API {
   int (*getRealSpaceAPIVersion)() = nullptr;
   int (*evalRealSpace)(xtb_TEnvironment, xtb_TResults, int, const double *, double, double,
                        double *, double *, double *, double *) = nullptr;
+  int (*getEnergyPartitionAPIVersion)() = nullptr;
+  void (*setKeepEnergyPartition)(xtb_TEnvironment, xtb_TResults, int) = nullptr;
+  int (*getEnergyPartition)(xtb_TEnvironment, xtb_TResults, int, int *,
+                            int, double *, int, double *, int, double *) = nullptr;
   void (*setKeepOverlap)(xtb_TEnvironment, xtb_TResults, bool) = nullptr;
   void (*getBasisSize)(xtb_TEnvironment, xtb_TResults, int *) = nullptr;
   void (*getOverlap)(xtb_TEnvironment, xtb_TResults, int, double *) = nullptr;
@@ -146,6 +151,8 @@ struct API {
     OPTIONAL(getPropertiesAPIVersion); OPTIONAL(getEnergyDecomposition);
     OPTIONAL(getPolarizability); OPTIONAL(getMultipoles); OPTIONAL(getNuclearESP);
     OPTIONAL(getRealSpaceAPIVersion); OPTIONAL(evalRealSpace);
+    OPTIONAL(getEnergyPartitionAPIVersion); OPTIONAL(setKeepEnergyPartition);
+    OPTIONAL(getEnergyPartition);
 #undef OPTIONAL
   }
   void check(xtb_TEnvironment env, const char *operation) const {
@@ -274,6 +281,22 @@ bool verifyRealSpace(const API &api) {
     const int live = api.getRealSpaceAPIVersion();
     if (cap == 2 && ver == 2 && live == 2 && sha == realSpacePatchSHA256) return true;
     return false;
+  } catch (const std::exception &) { return false; }
+}
+
+bool verifyEnergyPartition(const API &api) {
+  if (!api.getEnergyPartitionAPIVersion || !api.setKeepEnergyPartition || !api.getEnergyPartition)
+    return false;
+  try {
+    const auto prefix = fs::path(api.path).parent_path().parent_path();
+    boost::property_tree::ptree record;
+    boost::property_tree::read_json((prefix / "share/xtb/eled/build.json").string(), record);
+    std::string commit;
+    return verifyGFN0(api, commit) &&
+      record.get<int>("capabilities.energy_partition_api", 0) == 1 &&
+      record.get<int>("source.energy_partition_extension.api_version", 0) == 1 &&
+      record.get<std::string>("source.energy_partition_extension.patch_sha256", "") == energyPartitionPatchSHA256 &&
+      api.getEnergyPartitionAPIVersion() == 1;
   } catch (const std::exception &) { return false; }
 }
 
@@ -445,6 +468,7 @@ static bool runMolImpl(const ROMol &mol, XTBResults &result, const XTBOptions &o
   result.basisExportVerified = verifyBasis(api);
   result.propertiesExportVerified = verifyProperties(api);
   result.realSpaceExportVerified = verifyRealSpace(api);
+  result.energyPartitionExportVerified = verifyEnergyPartition(api);
   if (method == 0 && !result.gfn0StateFixVerified)
     throw std::invalid_argument("Native GFN0 requires a verified patched xTB build; run tools/build_patched_xtb.sh");
   if (!result.basisExportVerified || !verifyDiagnostics(api))
@@ -455,6 +479,8 @@ static bool runMolImpl(const ROMol &mol, XTBResults &result, const XTBOptions &o
     throw std::invalid_argument("ESP requires the verified ESP extension; rebuild libxtb");
   if (!options.realSpacePointsAngstrom.empty() && !result.realSpaceExportVerified)
     throw std::invalid_argument("Real-space evaluation requires the verified realspace extension; rebuild libxtb");
+  if (options.keepEnergyPartition && !result.energyPartitionExportVerified)
+    throw std::invalid_argument("keepEnergyPartition requires the verified energy-partition extension; rebuild libxtb");
   result.parameterFile = parameterFile(api, options, method);
   if (!result.parameterFile.empty()) result.parameterSHA256 = sha256(result.parameterFile);
   Handles h(api);
@@ -493,6 +519,10 @@ static bool runMolImpl(const ROMol &mol, XTBResults &result, const XTBOptions &o
     if (!options.espPointsAngstrom.empty()) {
       api.setKeepESP(h.env, h.res, true);
       api.check(h.env, "ESP retention setup");
+    }
+    if (options.keepEnergyPartition) {
+      api.setKeepEnergyPartition(h.env, h.res, 1);
+      api.check(h.env, "Energy partition retention setup");
     }
     inSinglePoint = true;
     api.singlepoint(h.env, h.mol, h.calc, h.res);
@@ -597,6 +627,50 @@ static bool runMolImpl(const ROMol &mol, XTBResults &result, const XTBOptions &o
       result.realSpaceALIEEV = std::move(alie);
       result.realSpaceVirtualDensityAU = std::move(virDensity);
       result.realSpaceLEAEV = std::move(lea);
+    }
+    if (options.keepEnergyPartition) {
+      const size_t n2 = static_cast<size_t>(n) * static_cast<size_t>(n);
+      if (7 * n2 > static_cast<size_t>(std::numeric_limits<int>::max()))
+        throw EngineError("Energy partition matrix exceeds int buffer capacity");
+      int epFlags = 0;
+      std::vector<double> pairBuf(7 * n2, 0.0);
+      std::vector<double> atomBuf(4 * static_cast<size_t>(n), 0.0);
+      std::array<double, 2> globBuf{0.0, 0.0};
+      const int ok = api.getEnergyPartition(
+          h.env, h.res, n, &epFlags,
+          static_cast<int>(pairBuf.size()), pairBuf.data(),
+          static_cast<int>(atomBuf.size()), atomBuf.data(),
+          static_cast<int>(globBuf.size()), globBuf.data());
+      api.check(h.env, "Energy partition extraction");
+      if (!ok) throw EngineError("Energy partition extraction failed without a diagnostic");
+      requireFinite(pairBuf, "energy partition pair matrices");
+      requireFinite(atomBuf, "energy partition atomic vectors");
+      if (!std::isfinite(globBuf[0]) || !std::isfinite(globBuf[1]))
+        throw EngineError("Nonfinite energy partition global scalars");
+      result.energyPartitionFlags = epFlags;
+      auto copyMat = [&](int slot, std::vector<double> &dst) {
+        if (!(epFlags & (1 << slot))) return;
+        const auto *src = pairBuf.data() + static_cast<size_t>(slot) * n2;
+        dst.assign(src, src + n2);
+      };
+      auto copyVec = [&](int slot, int bit, std::vector<double> &dst) {
+        if (!(epFlags & (1 << bit))) return;
+        const auto *src = atomBuf.data() + static_cast<size_t>(slot) * static_cast<size_t>(n);
+        dst.assign(src, src + static_cast<size_t>(n));
+      };
+      copyMat(0, result.energyPartitionH0Hartree);
+      copyMat(1, result.energyPartitionRepHartree);
+      copyMat(2, result.energyPartitionEsHartree);
+      copyMat(3, result.energyPartitionAesHartree);
+      copyMat(4, result.energyPartitionDisp2BHartree);
+      copyMat(5, result.energyPartitionXbHartree);
+      copyMat(6, result.energyPartitionGBornHartree);
+      copyVec(0, 7, result.energyPartitionAxcAtomHartree);
+      copyVec(1, 8, result.energyPartitionDisp3BAtomHartree);
+      copyVec(2, 9, result.energyPartitionGSasaAtomHartree);
+      copyVec(3, 10, result.energyPartitionGHbAtomHartree);
+      if (epFlags & (1 << 11)) result.fermiEntropyEnergyHartree = globBuf[0];
+      if (epFlags & (1 << 12)) result.energyPartitionGShiftHartree = globBuf[1];
     }
     if (result.propertiesExportVerified) {
       int eFlags = 0;

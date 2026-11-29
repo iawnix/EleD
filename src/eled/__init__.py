@@ -28,6 +28,7 @@ from .electronic_descriptors import (
     CalcXTBFragmentDescriptors,
 )
 from .electric_field import CalcBondElectricField, CalcBondElectricFieldFromESP
+from .energy_partition import CalcAtomicEnergyPartition, CalcFragmentEnergyPartition
 from .errors import (
     DescriptorUnavailableError,
     XTBCacheError,
@@ -192,6 +193,8 @@ __all__ = [
     "CalcNCIDescriptors",
     "CalcDirectedSurfaceDescriptors",
     "CalcFragmentInteraction",
+    "CalcAtomicEnergyPartition",
+    "CalcFragmentEnergyPartition",
     "CalcElectronicCoupling",
     "CalcElectronicCouplingFromResults",
     "CalcLocalBondForceConstants",

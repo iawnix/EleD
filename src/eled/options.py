@@ -69,6 +69,7 @@ class XTBOptions:
     numUnpairedElectrons: int | None = None
     xtbLibrary: str | os.PathLike | None = None
     keepOverlap: bool = False
+    keepEnergyPartition: bool = False
     maxIterations: int = 250
     accuracy: float = 1.0
     electronicTemperature: float = 300.0
@@ -114,6 +115,8 @@ class XTBOptions:
             raise ValueError('GFN-FF has no molecular orbitals and is not supported by this descriptor API')
         if not isinstance(self.keepOverlap, bool):
             raise ValueError('keepOverlap must be a bool')
+        if not isinstance(self.keepEnergyPartition, bool):
+            raise ValueError('keepEnergyPartition must be a bool')
         if self.xtbLibrary is not None:
             object.__setattr__(self, 'xtbLibrary', os.fspath(self.xtbLibrary))
 

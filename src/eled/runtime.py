@@ -76,6 +76,7 @@ def _native_diagnostics_build(path):
 _ESP_EXPORT_PATCH = 'aca69861eaf5e25b5437553c1a7f3c6117091c7abc3e6b3ab900109f50b70cd0'
 _PROPERTIES_EXPORT_PATCH = '56ea1fab2c624e37f851ce3d59d11d73d1a9abd6f9553c5464983c36c07ff817'
 _REALSPACE_EXPORT_PATCH = '3a83f515c689230b58ff161d93df5e95e9bdf430785e3983f9258f38303e6e11'
+_ENERGY_PARTITION_EXPORT_PATCH = '0d672164c5080b1ae82ff1f8add0a9dcbf6d99b1a151972721b8d1fb4e14a930'
 
 
 def _native_esp_build(path):
@@ -132,6 +133,20 @@ def _native_realspace_build(path):
 def _native_realspace_derivs_build(path):
     """Verify real-space wavefunction ABI v2 (analytical derivatives/ELF/LOL/NCI)."""
     return _native_realspace_api_version(path) >= 2
+
+
+def _native_energy_partition_build(path):
+    """Verify exact tight-binding IQA energy-partitioning ABI v1 for the selected binary."""
+    try:
+        if not _native_gfn0_build(path):
+            return False
+        record = Path(path).resolve().parent.parent / 'share/xtb/eled/build.json'
+        data = json.loads(record.read_text())
+        extension = data['source']['energy_partition_extension']
+        return (data['capabilities']['energy_partition_api'] == extension['api_version'] == 1
+                and extension['patch_sha256'] == _ENERGY_PARTITION_EXPORT_PATCH)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def _extended_libxtb_build(path: str) -> dict | None:
@@ -258,6 +273,7 @@ def _engine_identity(backend: str, path: str) -> dict:
         identity['scf_diagnostics'] = _native_diagnostics_build(path)
         identity['properties_api'] = _native_properties_build(path)
         identity['realspace_api'] = _native_realspace_build(path)
+        identity['energy_partition_api'] = _native_energy_partition_build(path)
         identity['extended'] = _extended_libxtb_build(path)
     return identity
 

@@ -70,5 +70,24 @@
       "src/api/results.f90": "491dd3fc2f2494743c2aa3fd7f334d17b046aea72dfb86f1cf060d903d0e5ed3",
       "src/api/interface.f90": "221d693fcdbc5d0cd30eac0fc0226b992813bd643852e4ba6cee33bfe2195383"
     }
+  },
+  "energy_partition_extension": {
+    "api_version": 1,
+    "patch": "diagnostics/xtb_energy_partition_export.patch",
+    "patch_sha256": "0d672164c5080b1ae82ff1f8add0a9dcbf6d99b1a151972721b8d1fb4e14a930",
+    "patched_files": {
+      "include/xtb.h": "6e5927cc260cb835d8d04496d41ace645246132daf271e325604991a448ca305",
+      "src/api/interface.f90": "831b92fd167794c77d3e49c6273717163a0353436b8156f6eeae8eee95b32197",
+      "src/api/results.f90": "ed4c788cc9ace634f344d17f0750d8cc78df2430794e974d97a2d0b4d2f558a9",
+      "src/disp/dftd3.f90": "9608206298fea62aae320f13ae7e0dbb9b27293e2fc77c00e9593e77f5337108",
+      "src/disp/dftd4.F90": "1615aa0fbedb35d1faa03f86c85cc17c277a8c7575594e9f259c681b86f7beab",
+      "src/eeq_model.f90": "f798b7381fe28bbeb4659514f7fd40cd499422fe86358e3f6531289483e8fa92",
+      "src/peeq_module.f90": "0415c039318db1a26f92055a7ce55658934750bf5a70e36b1ef23e15542ab755",
+      "src/scc_core.f90": "bf111f70a23fb64f995f4bfb21e52c79c0fb3ea9a7209562089fc88f3985952c",
+      "src/scf_module.F90": "c4ae200e2968a7576dbc7508a4a6d5e4788e67acb949ff96fa167769a6d965a5",
+      "src/type/data.F90": "cafa362a98707125cb79048611ae5b2f8977e3e8dc348f020bc5454037b6885d",
+      "src/type/wavefunction.f90": "f26d6b73a2b6dd5a6089aeaf0e71a0a187a943779032718b0af20ba61190d1d5",
+      "src/xtb/eeq.f90": "451dffbe12cf621710a66692ccd4121b0f0054fde808e193f081c10dd96d3a5a"
+    }
   }
 }

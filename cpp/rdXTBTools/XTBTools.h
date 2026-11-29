@@ -15,6 +15,7 @@ struct XTBOptions {
   std::optional<int> numUnpairedElectrons;
   bool keepOrbitalCoefficients = false;
   bool keepOverlap = false;
+  bool keepEnergyPartition = false;
   std::vector<double> espPointsAngstrom; // row-major [point][xyz]; empty disables sampling
   std::vector<double> realSpacePointsAngstrom; // row-major [point][xyz]; empty disables sampling
   double realSpaceOccupationThreshold = 1e-7;
@@ -127,6 +128,23 @@ struct XTBResults {
   std::vector<double> realSpaceALIEEV;            // [point], eV
   std::vector<double> realSpaceVirtualDensityAU;  // [point], 1/Bohr^3
   std::vector<double> realSpaceLEAEV;             // [point], eV
+
+  // Exact tight-binding IQA energy-partitioning ABI v1 (opt-in via keepEnergyPartition).
+  bool energyPartitionExportVerified = false;
+  int energyPartitionFlags = 0;
+  std::vector<double> energyPartitionH0Hartree;        // row-major [atom][atom]
+  std::vector<double> energyPartitionRepHartree;       // row-major [atom][atom]
+  std::vector<double> energyPartitionEsHartree;        // row-major [atom][atom]
+  std::vector<double> energyPartitionAesHartree;       // row-major [atom][atom]
+  std::vector<double> energyPartitionDisp2BHartree;    // row-major [atom][atom]
+  std::vector<double> energyPartitionXbHartree;        // row-major [atom][atom]
+  std::vector<double> energyPartitionGBornHartree;     // row-major [atom][atom]
+  std::vector<double> energyPartitionAxcAtomHartree;   // [atom]
+  std::vector<double> energyPartitionDisp3BAtomHartree;// [atom]
+  std::vector<double> energyPartitionGSasaAtomHartree; // [atom]
+  std::vector<double> energyPartitionGHbAtomHartree;   // [atom]
+  double fermiEntropyEnergyHartree = std::numeric_limits<double>::quiet_NaN();
+  double energyPartitionGShiftHartree = std::numeric_limits<double>::quiet_NaN();
 };
 
 // Gas-phase single point. Invalid molecular input/options throw
