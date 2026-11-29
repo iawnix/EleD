@@ -222,11 +222,18 @@ def test_synthetic_almo_gradient_and_stoll_solver_variational():
     e_scf = eval_fn(P_u)['energies']['e_total_ha']
     assert e_scf <= e_almo + 1e-11
 
-    # 3. Directional perturbative CT is strictly non-positive off-diagonal and zero on diagonal.
+    # 3. Directional perturbative CT & COVP channels are strictly non-positive and exactly conserved.
     ct = _compute_directional_ct(S, sol['eval']['fock'], sol['T_alpha'], sol['T_beta'], frag_aos, closed_shell=True)
     mat = np.asarray(ct['delta_e_ct2_matrix_ha'])
     assert mat[0, 0] == 0.0 and mat[1, 1] == 0.0
     assert mat[0, 1] <= 0.0 and mat[1, 0] <= 0.0
+    covp_sum = ct['covp_summary']
+    assert covp_sum['energy_conservation_error_ha'] < 1e-13
+    assert covp_sum['charge_conservation_error_e'] < 1e-13
+    for pair in ct['pairwise']:
+        for ch in pair['covp_channels']:
+            assert ch['delta_e_ha'] <= 1e-12
+            assert ch['delta_q_e'] >= -1e-12
 
 
 def test_almo_input_validation_guards():
@@ -299,9 +306,18 @@ def test_water_dimer_almo_eda_exact_physics(method):
     else:
         assert e_ha['delta_e_xb_ha'] is not None
 
-    # Directional CT: H-bond acceptor water (frag 1, lone pair donor) -> H-bond donor water (frag 0, sigma* O-H).
+    # Directional CT & COVP: H-bond acceptor water (frag 1, lone pair donor O3) -> H-bond donor water (frag 0, sigma* O0-H1).
     ct_mat = res['directional_ct']['delta_e_ct2_matrix_kcalmol']
     assert ct_mat[1][0] < ct_mat[0][1] < 0.0
+    covp_sum = res['directional_ct']['covp_summary']
+    assert covp_sum['energy_conservation_error_ha'] < 1e-13
+    assert covp_sum['charge_conservation_error_e'] < 1e-13
+    dom = covp_sum['dominant_channel']
+    assert dom is not None
+    assert dom['donor_fragment'] == 1 and dom['acceptor_fragment'] == 0
+    assert dom['dominant_donor_atom'] == 3  # acceptor water oxygen lone pair
+    assert abs(sum(item['weight'] for item in dom['donor_atom_weights']) - 1.0) < 1e-5
+    assert abs(sum(item['weight'] for item in dom['acceptor_atom_weights']) - 1.0) < 1e-5
     # Net charge transfer sum across fragments is identically zero.
     assert abs(sum(res['charge_analysis']['delta_q_ct_lowdin_by_fragment_e'])) < 1e-10
     assert abs(sum(res['charge_analysis']['delta_q_ct_mulliken_by_fragment_e'])) < 1e-10
@@ -320,6 +336,18 @@ def test_nh3_bh3_strong_directional_charge_transfer():
     # NH3 (frag 0) -> BH3 (frag 1) dative donation dominates overwhelmingly over back-donation.
     ct2 = res['directional_ct']['delta_e_ct2_matrix_kcalmol']
     assert ct2[0][1] < 5.0 * ct2[1][0]
+    covp_sum = res['directional_ct']['covp_summary']
+    assert covp_sum['energy_conservation_error_ha'] < 1e-13
+    assert covp_sum['charge_conservation_error_e'] < 1e-13
+    dom = covp_sum['dominant_channel']
+    assert dom['donor_fragment'] == 0 and dom['acceptor_fragment'] == 1
+    assert dom['dominant_donor_atom'] == 0     # Nitrogen lone pair
+    assert dom['dominant_acceptor_atom'] == 4  # Boron empty p_z orbital
+    pair_01 = next(
+        p for p in res['directional_ct']['pairwise']
+        if p['donor_fragment'] == 0 and p['acceptor_fragment'] == 1
+    )
+    assert dom['delta_e_ha'] / pair_01['delta_e_ct2_ha'] > 0.85
     dq_low = res['charge_analysis']['delta_q_ct_lowdin_by_fragment_e']
     assert dq_low[0] > 0.05   # NH3 loses electron density -> more positive
     assert dq_low[1] < -0.05  # BH3 gains electron density -> more negative
@@ -400,8 +428,12 @@ def test_water_dimer_asymptotic_separation_and_invariance():
         assert abs(res_rot['energies_ha'][key] - res_ref['energies_ha'][key]) < 1e-7, f'rotation drift in {key}'
         assert abs(res_perm['energies_ha'][key] - res_ref['energies_ha'][key]) < 1e-9, f'permutation drift in {key}'
 
-    # Transposed directional CT under fragment swap.
+    # Transposed directional CT under fragment swap + rigid-motion invariance of dominant COVP.
     m_ref = res_ref['directional_ct']['delta_e_ct2_matrix_ha']
     m_perm = res_perm['directional_ct']['delta_e_ct2_matrix_ha']
     assert abs(m_perm[0][1] - m_ref[1][0]) < 1e-7
     assert abs(m_perm[1][0] - m_ref[0][1]) < 1e-7
+    dom_ref = res_ref['directional_ct']['covp_summary']['dominant_channel']
+    dom_rot = res_rot['directional_ct']['covp_summary']['dominant_channel']
+    assert abs(dom_rot['delta_e_ha'] - dom_ref['delta_e_ha']) < 1e-7
+    assert abs(dom_rot['delta_q_e'] - dom_ref['delta_q_e']) < 1e-7

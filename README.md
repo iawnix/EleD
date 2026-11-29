@@ -58,7 +58,7 @@ print(values["xtb_homo_ev"], values["xtb_lumo_ev"], values["xtb_gap_ev"])
 | Atomic | xTB/CM5 charges, Wiberg sum, ΔSCF & orbital-weighted Fukui, Gázquez $\omega^\pm$/$S^2\Delta f$, condensed ALIE/PDOS, FOD & linear response $\chi_{AB}$ | `CalcXTBAtomDescriptors`, `RunReactivity`, `CalcOrbitalWeightedFukui`, `CalcAtomicOrbitalEnergies`, `RunFOD`, `CalcLinearResponseMatrix` |
 | [ESP, surfaces & real-space](docs/esp-api.md) | sampled ESP, Politzer–Murray vdW-shell & `0.001 a.u.` isosurface ESP/ALIE/LEA/volume/area, directed σ/π-hole & HBD/HBA extrema, valence ELF/LOL & NCI/RDG, constrained ESP/RESP charges | `GenerateESPGrid`, `GenerateESPSurfaceGrid`, `CalcESP`, `CalcESPSurfaceDescriptors`, `CalcRealSpaceProperties`, `CalcRealSpaceSurfaceDescriptors`, `CalcDensityIsosurface`, `CalcDirectedSurfaceDescriptors`, `CalcRealSpaceTopology`, `CalcNCIDescriptors`, `FitESPCharges`, `FitRESPCharges` |
 | Bond | Wiberg bond orders, frontier-bond overlap, COOP/ECOHP, bond polarity, bond electric fields, valence bond topology/ellipticity & Cremer–Kraka local force constants | `CalcXTBBondDescriptors`, `CalcFrontierBondDescriptors`, `CalcBondOverlapDescriptors`, `CalcBondElectricField`, `CalcBondDensityTopology`, `CalcLocalBondForceConstants` |
-| Fragment EDA & DIPRO | fragment charges/WBOs, fixed-geometry EDA, charge transfer, inter-fragment COOP/ECOHP/$\chi_{AB}$, and DIPRO transfer integrals ($J_{\text{hole}}$, $J_{\text{electron}}$, cross-CT) | `CalcXTBFragmentDescriptors`, `CalcFragmentInteraction`, `CalcElectronicCoupling`, `CalcElectronicCouplingFromResults` |
+| Fragment EDA, ALMO-xTB & DIPRO | fragment charges/WBOs, fixed-geometry EDA, exact single-point Tight-Binding IQA atomic/fragment energy partitioning, variational block-localized ALMO-EDA2 + COVP channels, and DIPRO transfer integrals ($J_{\text{hole}}$, $J_{\text{electron}}$, cross-CT) | `CalcXTBFragmentDescriptors`, `CalcFragmentInteraction`, `CalcAtomicEnergyPartition`, `CalcFragmentEnergyPartition`, `CalcALMOEDA`, `CalcElectronicCoupling`, `CalcElectronicCouplingFromResults` |
 | Local geometry & sterics | Sterimol L/B1/B5, total & quadrant `%Vbur`, Haddon POAV1 pyramidalization, exact Bilbrey–Allen / Tolman cone angle, HOMA, Cremer–Pople puckering | `CalcSterimol`, `CalcBuriedVolume`, `CalcPyramidalization`, `CalcConeAngle`, `CalcHOMA`, `CalcRingPuckering`, `AnalyzeLocalGeometry` |
 | Density & LMOs | Mulliken/Löwdin shell populations, density matrix, π descriptors, Pipek–Mezey localized orbitals | `CalcDensityMatrix`, `CalcShellPopulations`, `CalcPiDescriptors`, `CalcLocalizedOrbitals` |
 | Frontier orbitals | degenerate HOMO/LUMO groups, participation, centroids and bond decomposition | `CalcFrontierDescriptors`, `CalcFrontierBondDescriptors` |
@@ -148,6 +148,8 @@ python -m eled doctor --check compiled --method GFN2-xTB
 - [Descriptor definitions and units](docs/descriptors.md)
 - [Descriptor catalog](docs/descriptor-catalog.md)
 - [ESP and fitted charges](docs/esp-api.md)
+- [Exact Tight-Binding IQA energy partitioning](docs/energy-partition.md)
+- [Variational ALMO-xTB energy decomposition & COVP](docs/almo-eda.md)
 - [Local steric and ring geometry](docs/local-geometry.md)
 - [Reports, quality and exports](docs/descriptor-reports.md)
 - [Visualization](docs/visualization.md)

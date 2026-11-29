@@ -33,6 +33,7 @@ from .electronic_descriptors import (
     _orbitals,
 )
 from .errors import DescriptorUnavailableError
+from .energy_partition import CalcAtomicEnergyPartition, CalcFragmentEnergyPartition
 from .localized_orbitals import CalcLocalizedOrbitals
 from .orbital_descriptors import (
     CalcAtomicOrbitalEnergies,
@@ -245,6 +246,7 @@ def _base_report(recordId, columns, analysis):
         'pi': None,
         'mci': None,
         'energy_decomposition': None,
+        'energy_partition': None,
         'polarizability': None,
         'multipoles': None,
         'nuclear_esp': None,
@@ -264,6 +266,7 @@ def _analysis_settings(
     occupationTolerance=1e-6,
     includeOrbitals=True,
     includeExtended=True,
+    includeEnergyPartition=False,
     fractionalTolerance=1e-4,
     conservationTolerance=1e-5,
     piScheme='lowdin',
@@ -276,6 +279,8 @@ def _analysis_settings(
         raise ValueError('includeOrbitals must be Boolean')
     if not isinstance(includeExtended, bool):
         raise ValueError('includeExtended must be Boolean')
+    if not isinstance(includeEnergyPartition, bool):
+        raise ValueError('includeEnergyPartition must be Boolean')
     checked = [
         ('degeneracyEV', degeneracyEV),
         ('occupationTolerance', occupationTolerance),
@@ -289,6 +294,7 @@ def _analysis_settings(
         frontierDepth=int(frontierDepth),
         includeOrbitals=includeOrbitals,
         includeExtended=includeExtended,
+        includeEnergyPartition=includeEnergyPartition,
         piScheme=pi['scheme'],
         piPlaneTolAngstrom=pi['plane_tol_a'],
         piRef=pi['pi_ref'],
@@ -307,6 +313,7 @@ def CalcDescriptorReport(
     occupationTolerance=1e-6,
     includeOrbitals=True,
     includeExtended=True,
+    includeEnergyPartition=False,
     fractionalTolerance=1e-4,
     conservationTolerance=1e-5,
     piScheme='lowdin',
@@ -323,6 +330,7 @@ def CalcDescriptorReport(
         occupationTolerance=occupationTolerance,
         includeOrbitals=includeOrbitals,
         includeExtended=includeExtended,
+        includeEnergyPartition=includeEnergyPartition,
         fractionalTolerance=fractionalTolerance,
         conservationTolerance=conservationTolerance,
         piScheme=piScheme,
@@ -541,6 +549,23 @@ def CalcDescriptorReport(
             report['missing'][section] = 'not_requested'
         for key, _ in _EXTENDED_SCALAR_UNITS:
             report['missing'][key] = 'not_requested'
+    if includeEnergyPartition:
+        if result.energyPartitionRetained:
+            ep_section = {
+                'atomic': CalcAtomicEnergyPartition(result, mol=mol),
+                'fragments': (
+                    CalcFragmentEnergyPartition(result, fragments, mol=mol)
+                    if fragments is not None
+                    else None
+                ),
+            }
+            report['energy_partition'] = ep_section
+        else:
+            report['missing']['energy_partition'] = 'energy_partition_not_retained'
+            if report['quality']['status'] == 'ok':
+                report['quality']['status'] = 'partial'
+    else:
+        report['missing']['energy_partition'] = 'not_requested'
     for key, value in report['values'].items():
         if key.startswith('xtb_cm5_q_') and value is None:
             report['missing'][key] = (
@@ -606,7 +631,10 @@ def RunDescriptorBatch(
                 natoms=mol.GetNumAtoms(),
             )
     columns = DescriptorColumns(settings['frontierDepth'])
-    config = options or XTBOptions(keepOverlap=True)
+    config = options or XTBOptions(
+        keepOverlap=True,
+        keepEnergyPartition=bool(settings['includeEnergyPartition']),
+    )
     results = RunXTBBatch(
         mols,
         options=config,

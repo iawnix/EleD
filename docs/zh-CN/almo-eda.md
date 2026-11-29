@@ -39,7 +39,13 @@ $$\Delta E_{\text{CT}} = E_{\text{SCF}} - E[\mathbf{P}_{\text{ALMO}}] \le 0$$
 
 $$\Delta E_{\text{CT}}^{(2)}(I \to J) = -\sum_{\sigma} \sum_{i \in \text{occ}(I)} \sum_{a \in \text{vir}(J)} \frac{|F_{ia}^{(I \to J)}|^2}{\varepsilon_a - \varepsilon_i} \le 0, \qquad \Delta q_{\text{CT}}^{(2)}(I \to J) = \sum_{\sigma} \sum_{i,a} \left(\frac{F_{ia}^{(I \to J)}}{\varepsilon_a - \varepsilon_i}\right)^2 \ge 0$$
 
-并报告 `promolecule` $\to$ `frozen` $\to$ `almo` $\to$ `scf` 四个阶段的 Mulliken 与 Löwdin 片段电荷变化。
+并进一步通过对二阶跃迁振幅矩阵 $X_{ia}^{(I \to J)} = -F_{ia}^{(I \to J)} / (\varepsilon_a - \varepsilon_i) = \sum_k \sigma_k u_{ik} v_{ak}$ 做奇异值分解，提取精确守恒的**互补占据-虚轨道对（COVP）**：
+
+$$\Delta q_k^{\text{COVP}} = w_\sigma \sigma_k^2 \ge 0, \qquad \Delta E_k^{\text{COVP}} = w_\sigma \sigma_k (\mathbf{u}_k^T \mathbf{F}_{IJ} \mathbf{v}_k) = -w_\sigma \sigma_k^2 (\varepsilon_k^{\text{acc}} - \varepsilon_k^{\text{don}}) \le 0$$
+
+每对片段的 `covp_channels` 精确加和还原 $\Delta E_{\text{CT}}^{(2)}(I \to J)$ 与 $\Delta q_{\text{CT}}^{(2)}(I \to J)$（守恒误差在 `directional_ct["covp_summary"]` 中审计），并给出每个主导电子流通道的供体/受体轨道能量及严格非负的 Löwdin 原子权重（`donor_atom_weights`、`acceptor_atom_weights`、`dominant_donor_atom`、`dominant_acceptor_atom`）。
+
+同时报告 `promolecule` $\to$ `frozen` $\to$ `almo` $\to$ `scf` 四个阶段的 Mulliken 与 Löwdin 片段电荷变化。
 
 ## 物理边界与使用建议
 

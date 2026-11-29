@@ -302,6 +302,7 @@ def test_energy_partition_rigid_motion_permutation_openshell_and_compiled_parity
         dimer, method='GFN2-xTB', solvent='water', xtbLibrary=epart_library, keepEnergyPartition=True
     )
     assert ok and cmp_res.energyPartitionRetained
+    assert cmp_res.almoExportVerified is True
     fp_nat = CalcFragmentEnergyPartition(nat_res, {'donor': [0, 2, 3], 'acceptor': [1, 4, 5]}, mol=dimer)
     fp_cmp = CalcFragmentEnergyPartition(cmp_res, {'donor': [0, 2, 3], 'acceptor': [1, 4, 5]}, mol=dimer)
     assert fp_nat['conservation']['conservation_error_ha'] < 1e-10
@@ -314,3 +315,38 @@ def test_energy_partition_rigid_motion_permutation_openshell_and_compiled_parity
     # Water dimer has attractive dispersion and stabilizing H0/ES inter-fragment terms
     assert p_nat['e_disp_2b_inter_ha'] < 0.0
     assert p_nat['e_h0_inter_ha'] < 0.0
+
+    # 4. Opt-in CalcDescriptorReport(includeEnergyPartition=True) & doctor capability flags
+    from eled import CalcDescriptorReport, DescriptorCatalog, DescriptorStatus
+    from eled.diagnostics import CheckBackend
+
+    rep_default = CalcDescriptorReport(dimer, nat_res, includeOrbitals=False)
+    assert rep_default['energy_partition'] is None
+    assert rep_default['missing']['energy_partition'] == 'not_requested'
+
+    rep_ep = CalcDescriptorReport(
+        dimer,
+        nat_res,
+        fragments={'donor': [0, 2, 3], 'acceptor': [1, 4, 5]},
+        includeOrbitals=False,
+        includeEnergyPartition=True,
+    )
+    assert rep_ep['energy_partition']['atomic']['conservation']['conservation_error_ha'] < 1e-10
+    assert rep_ep['energy_partition']['fragments']['conservation']['conservation_error_ha'] < 1e-10
+
+    no_ep_res = XTBCalculator(method='GFN2-xTB', xtbLibrary=epart_library).Calculate(dimer)
+    rep_missing = CalcDescriptorReport(dimer, no_ep_res, includeOrbitals=False, includeEnergyPartition=True)
+    assert rep_missing['energy_partition'] is None
+    assert rep_missing['missing']['energy_partition'] == 'energy_partition_not_retained'
+
+    doc_nat = CheckBackend('native', 'GFN2-xTB', library=epart_library)
+    doc_cmp = CheckBackend('compiled', 'GFN2-xTB', library=epart_library)
+    assert doc_nat['engine']['energy_partition_verified'] is True
+    assert doc_nat['engine']['almo_eda_verified'] is True
+    assert doc_cmp['engine']['energy_partition_verified'] is True
+    assert doc_cmp['engine']['almo_eda_verified'] is True
+
+    cat = DescriptorCatalog()
+    status = DescriptorStatus()
+    assert 'delta_e_pol_ha' in cat['fragment'] and 'delta_e_ct_ha' in cat['fragment']
+    assert 'delta_e_pol_ha' in status['recommended'] and 'e_intra_total_ha' in status['recommended']

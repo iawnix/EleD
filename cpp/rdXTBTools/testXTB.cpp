@@ -230,8 +230,9 @@ int main() {
       RDKit::XTBTools::runMol(mol, intermediate, badRs);
     } catch (const std::invalid_argument &) { badRsRejected = true; }
     require(badRsRejected, "Negative realSpaceOccupationThreshold was not rejected");
-    // Exact tight-binding IQA energy-partitioning ABI checks.
+    // Exact tight-binding IQA energy-partitioning and ALMO-EDA ABI checks.
     require(before.energyPartitionExportVerified, "Energy-partition ABI was not verified");
+    require(before.almoExportVerified, "ALMO-EDA ABI was not verified");
     require(before.energyPartitionFlags == 0, "Energy partition must be opt-in by default");
     RDKit::XTBTools::XTBOptions epOpts = solvOpts;
     epOpts.keepEnergyPartition = true;

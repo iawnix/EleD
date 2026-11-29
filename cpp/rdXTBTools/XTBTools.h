@@ -131,6 +131,8 @@ struct XTBResults {
 
   // Exact tight-binding IQA energy-partitioning ABI v1 (opt-in via keepEnergyPartition).
   bool energyPartitionExportVerified = false;
+  // Variational ALMO-EDA density/Fock evaluation ABI v1 verification flag.
+  bool almoExportVerified = false;
   int energyPartitionFlags = 0;
   std::vector<double> energyPartitionH0Hartree;        // row-major [atom][atom]
   std::vector<double> energyPartitionRepHartree;       // row-major [atom][atom]

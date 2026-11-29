@@ -51,7 +51,7 @@ from typing import Any
 import numpy as np
 
 from .backends.native import _run_xtb_native
-from .constants import HARTREE_TO_KCAL_MOL
+from .constants import HARTREE_TO_EV, HARTREE_TO_KCAL_MOL
 from .errors import XTBRunError
 from .fragment_eda import _extract_submol
 from .input import _effective_charge_uhf
@@ -406,6 +406,29 @@ def _solve_almo_scf(
     }
 
 
+def _sym_sqrt(mat: np.ndarray) -> np.ndarray:
+    """Return symmetric square root S^{1/2} for SPD/PSD matrix S."""
+    sym = 0.5 * (mat + mat.T)
+    evals, evecs = np.linalg.eigh(sym)
+    evals = np.maximum(evals, 0.0)
+    return (evecs * np.sqrt(evals)[None, :]) @ evecs.T
+
+
+def _lowdin_orbital_atom_weights(
+    S_half: np.ndarray,
+    orbital_vec: np.ndarray,
+    ao_atom_map: Sequence[int],
+    natoms: int,
+) -> dict[int, float]:
+    """Return strictly non-negative Lowdin atom population weights summing to 1.0."""
+    orth = S_half @ orbital_vec
+    ao_w = orth * orth
+    atom_w = np.zeros(natoms, dtype=np.float64)
+    for mu, atom_idx in enumerate(ao_atom_map):
+        atom_w[int(atom_idx)] += float(ao_w[mu])
+    return {idx: float(w) for idx, w in enumerate(atom_w) if w > 1e-6}
+
+
 def _compute_directional_ct(
     S: np.ndarray,
     F_almo: np.ndarray,
@@ -414,17 +437,37 @@ def _compute_directional_ct(
     frag_aos: list[np.ndarray],
     *,
     closed_shell: bool,
+    ao_atom_map: Sequence[int] | None = None,
+    natoms: int | None = None,
     min_gap_ha: float = 1e-4,
 ) -> dict[str, Any]:
-    """Compute 2nd-order perturbative directional CT stabilization E_CT^(2)(I -> J) and dq_CT^(2)(I -> J)."""
+    """Compute 2nd-order perturbative directional CT and exact COVP channels.
+
+    For each ordered fragment pair ``(I -> J)`` and spin channel, performs SVD
+    of the 2nd-order transition amplitude matrix ``X_{ia} = -F_{ia} / Delta_{ia}``
+    (Khaliullin–Bell–Head-Gordon COVP):
+
+    - ``delta_q_k = w_sigma * sigma_k^2`` sums exactly to ``delta_q_ct2(I -> J)``
+    - ``delta_e_k = w_sigma * sigma_k * (u_k^T F_IJ v_k)`` sums exactly to
+      ``delta_e_ct2(I -> J)`` and satisfies ``delta_e_k <= 0`` for every channel.
+    """
     nao = S.shape[0]
     n_frags = len(frag_aos)
     de_mat = np.zeros((n_frags, n_frags), dtype=np.float64)
     dq_mat = np.zeros((n_frags, n_frags), dtype=np.float64)
     near_degenerate = False
+    S_half = _sym_sqrt(S) if (ao_atom_map is not None and natoms is not None) else None
 
-    channels = [(T_alpha, 2.0)] if closed_shell else [(T_alpha, 1.0), (T_beta, 1.0)]
-    for T_blocks, spin_weight in channels:
+    pair_covps: dict[tuple[int, int], list[dict[str, Any]]] = {
+        (i, j): [] for i in range(n_frags) for j in range(n_frags) if i != j
+    }
+
+    channels = (
+        [('closed', T_alpha, 2.0)]
+        if closed_shell
+        else [('alpha', T_alpha, 1.0), ('beta', T_beta, 1.0)]
+    )
+    for spin_label, T_blocks, spin_weight in channels:
         T_full, _ = _assemble_full_T(nao, T_blocks, frag_aos)
         P_spin, _ = _spin_density_and_metric_inv(S, T_full)
         # Q_spin = I - P_spin S projects strictly orthogonal to ALL occupied ALMOs.
@@ -465,22 +508,75 @@ def _compute_directional_ct(
                 if float(np.min(gaps)) < 1e-3:
                     near_degenerate = True
                 safe_gaps = np.maximum(gaps, min_gap_ha)
-                ratio = F_ij / safe_gaps
+                X_ij = -F_ij / safe_gaps
                 de_mat[i, j] += -spin_weight * float(np.sum((F_ij ** 2) / safe_gaps))
-                dq_mat[i, j] += spin_weight * float(np.sum(ratio ** 2))
+                dq_mat[i, j] += spin_weight * float(np.sum(X_ij ** 2))
+
+                U, sigmas, Vt = np.linalg.svd(X_ij, full_matrices=False)
+                for k, sigma in enumerate(sigmas):
+                    u_k = U[:, k]
+                    v_k = Vt[k, :]
+                    dq_k = float(spin_weight * (sigma ** 2))
+                    f_eff = float(u_k @ F_ij @ v_k)
+                    de_k = float(spin_weight * sigma * f_eff)
+                    e_don_ha = float((u_k * u_k) @ eo_i)
+                    e_acc_ha = float((v_k * v_k) @ ev_j)
+                    ch: dict[str, Any] = {
+                        'spin': spin_label,
+                        'singular_value': float(sigma),
+                        'delta_e_ha': de_k,
+                        'delta_e_kcalmol': float(de_k * HARTREE_TO_KCAL_MOL),
+                        'delta_q_e': dq_k,
+                        'donor_orbital_energy_ha': e_don_ha,
+                        'donor_orbital_energy_ev': float(e_don_ha * HARTREE_TO_EV),
+                        'acceptor_orbital_energy_ha': e_acc_ha,
+                        'acceptor_orbital_energy_ev': float(e_acc_ha * HARTREE_TO_EV),
+                        'orbital_gap_ev': float((e_acc_ha - e_don_ha) * HARTREE_TO_EV),
+                    }
+                    if S_half is not None and ao_atom_map is not None and natoms is not None:
+                        phi_don = Ti @ u_k
+                        phi_acc = Vj @ v_k
+                        don_w = _lowdin_orbital_atom_weights(S_half, phi_don, ao_atom_map, natoms)
+                        acc_w = _lowdin_orbital_atom_weights(S_half, phi_acc, ao_atom_map, natoms)
+                        don_sorted = sorted(don_w.items(), key=lambda kv: kv[1], reverse=True)
+                        acc_sorted = sorted(acc_w.items(), key=lambda kv: kv[1], reverse=True)
+                        ch['donor_atom_weights'] = [
+                            {'atom_index': int(a), 'weight': float(w)} for a, w in don_sorted
+                        ]
+                        ch['acceptor_atom_weights'] = [
+                            {'atom_index': int(a), 'weight': float(w)} for a, w in acc_sorted
+                        ]
+                        ch['dominant_donor_atom'] = int(don_sorted[0][0]) if don_sorted else None
+                        ch['dominant_acceptor_atom'] = int(acc_sorted[0][0]) if acc_sorted else None
+                    pair_covps[(i, j)].append(ch)
 
     pairwise = []
+    all_covps: list[dict[str, Any]] = []
+    max_covp_e_err = 0.0
+    max_covp_q_err = 0.0
     for i in range(n_frags):
         for j in range(n_frags):
             if i == j:
                 continue
+            chs = sorted(pair_covps[(i, j)], key=lambda item: item['delta_e_ha'])
+            for rank, item in enumerate(chs):
+                item['rank'] = int(rank)
+                item['donor_fragment'] = int(i)
+                item['acceptor_fragment'] = int(j)
+            e_sum = sum(c['delta_e_ha'] for c in chs)
+            q_sum = sum(c['delta_q_e'] for c in chs)
+            max_covp_e_err = max(max_covp_e_err, abs(e_sum - float(de_mat[i, j])))
+            max_covp_q_err = max(max_covp_q_err, abs(q_sum - float(dq_mat[i, j])))
+            all_covps.extend(chs)
             pairwise.append({
                 'donor_fragment': int(i),
                 'acceptor_fragment': int(j),
                 'delta_e_ct2_ha': float(de_mat[i, j]),
                 'delta_e_ct2_kcalmol': float(de_mat[i, j] * HARTREE_TO_KCAL_MOL),
                 'delta_q_ct2_e': float(dq_mat[i, j]),
+                'covp_channels': chs,
             })
+    all_covps.sort(key=lambda item: item['delta_e_ha'])
     total_ha = float(np.sum(de_mat))
     return {
         'delta_e_ct2_matrix_ha': [[float(v) for v in row] for row in de_mat],
@@ -489,6 +585,12 @@ def _compute_directional_ct(
         'delta_e_ct2_total_ha': total_ha,
         'delta_e_ct2_total_kcalmol': float(total_ha * HARTREE_TO_KCAL_MOL),
         'pairwise': pairwise,
+        'covp_summary': {
+            'dominant_channel': all_covps[0] if all_covps else None,
+            'num_channels': len(all_covps),
+            'energy_conservation_error_ha': float(max_covp_e_err),
+            'charge_conservation_error_e': float(max_covp_q_err),
+        },
         'near_degenerate_gap': bool(near_degenerate),
     }
 
@@ -501,10 +603,7 @@ def _lowdin_fragment_charges(
     fragments: Sequence[list[int]],
 ) -> list[float]:
     """Compute Lowdin net fragment charges from S^{1/2} P S^{1/2}."""
-    sym = 0.5 * (S + S.T)
-    evals, evecs = np.linalg.eigh(sym)
-    evals = np.maximum(evals, 0.0)
-    S_half = (evecs * np.sqrt(evals)[None, :]) @ evecs.T
+    S_half = _sym_sqrt(S)
     ao_pop = np.einsum('ij,jk,ki->i', S_half, P, S_half)
     natoms = len(nuclear_valence_by_atom)
     atom_pop = np.zeros(natoms, dtype=np.float64)
@@ -873,7 +972,7 @@ def CalcALMOEDA(
         P_almo = almo_sol['P']
         F_almo = np.asarray(almo_eval['fock'], dtype=np.float64)
 
-        # Compute directional perturbative CT at converged ALMO state.
+        # Compute directional perturbative CT and COVP channels at converged ALMO state.
         dir_ct = _compute_directional_ct(
             S,
             F_almo,
@@ -881,6 +980,8 @@ def CalcALMOEDA(
             almo_sol['T_beta'],
             frag_aos,
             closed_shell=closed_shell,
+            ao_atom_map=ao_atom_map,
+            natoms=nat_c,
         )
 
         # Reconstruct atomic valence nuclear charges Z_val_A = q_A + Mulliken_pop_A from SCF.

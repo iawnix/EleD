@@ -58,7 +58,7 @@ print(values["xtb_homo_ev"], values["xtb_lumo_ev"], values["xtb_gap_ev"])
 | 原子级 | xTB/CM5 电荷、Wiberg 总和、ΔSCF 与轨道加权 Fukui、Gázquez $\omega^\pm$/$S^2\Delta f$、凝聚态 ALIE/PDOS、FOD 静态关联与线性响应矩阵 $\chi_{AB}$ | `CalcXTBAtomDescriptors`、`RunReactivity`、`CalcOrbitalWeightedFukui`、`CalcAtomicOrbitalEnergies`、`RunFOD`、`CalcLinearResponseMatrix` |
 | [静电势、实空间表面与电荷](docs/zh-CN/esp-api.md) | 静电势采样、Politzer–Murray 范德华壳层与精确 `0.001 a.u.` 等值面（体积/面积/球度/ESP/ALIE/LEA）、定向 σ/π-hole 与氢键供受体极值、价电子 ELF/LOL 与 NCI/RDG、ESP/单阶段 RESP 电荷 | `GenerateESPGrid`、`GenerateESPSurfaceGrid`、`CalcESP`、`CalcESPSurfaceDescriptors`、`CalcRealSpaceProperties`、`CalcRealSpaceSurfaceDescriptors`、`CalcDensityIsosurface`、`CalcDirectedSurfaceDescriptors`、`CalcRealSpaceTopology`、`CalcNCIDescriptors`、`FitESPCharges`、`FitRESPCharges` |
 | 键级 | Wiberg 键级、前线键重叠、COOP/ECOHP、键极性、键中点局域电场、价电子键拓扑/椭圆度与 Cremer–Kraka 局域键力常数 | `CalcXTBBondDescriptors`、`CalcFrontierBondDescriptors`、`CalcBondOverlapDescriptors`、`CalcBondElectricField`、`CalcBondDensityTopology`、`CalcLocalBondForceConstants` |
-| 片段相互作用（EDA）与 DIPRO | 片段电荷与 WBO、固定几何片段 EDA、净电荷转移、片段间 COOP/ECOHP/$\chi_{AB}$ 与 DIPRO 电子耦合/转移积分（$J_{\text{hole}}$、$J_{\text{electron}}$、跨通道 CT） | `CalcXTBFragmentDescriptors`、`CalcFragmentInteraction`、`CalcElectronicCoupling`、`CalcElectronicCouplingFromResults` |
+| 能量分解、ALMO-xTB 与 DIPRO | 片段电荷与 WBO、固定几何片段 EDA、单点精确紧束缚 IQA 原子/片段能量分解、变分块局域 ALMO-EDA2 与 COVP 电子流通道、以及 DIPRO 电子耦合/转移积分（$J_{\text{hole}}$、$J_{\text{electron}}$、跨通道 CT） | `CalcXTBFragmentDescriptors`、`CalcFragmentInteraction`、`CalcAtomicEnergyPartition`、`CalcFragmentEnergyPartition`、`CalcALMOEDA`、`CalcElectronicCoupling`、`CalcElectronicCouplingFromResults` |
 | 局部位阻与几何 | Sterimol L/B1/B5、总埋藏体积与四象限 `%Vbur`、Haddon POAV1 锥体化、精确 Bilbrey–Allen/Tolman 锥角、HOMA 与 Cremer–Pople 环起伏 | `CalcSterimol`、`CalcBuriedVolume`、`CalcPyramidalization`、`CalcConeAngle`、`CalcHOMA`、`CalcRingPuckering`、`AnalyzeLocalGeometry` |
 | 密度与局域轨道 | Mulliken/Löwdin shell 布居、密度矩阵、π 描述符、Pipek–Mezey 局域轨道（LMO） | `CalcDensityMatrix`、`CalcShellPopulations`、`CalcPiDescriptors`、`CalcLocalizedOrbitals` |
 | 前线轨道 | 简并 HOMO/LUMO 组、参与度、质心和键分解 | `CalcFrontierDescriptors`、`CalcFrontierBondDescriptors` |
@@ -148,6 +148,8 @@ python -m eled doctor --check compiled --method GFN2-xTB
 - [描述符定义和单位](docs/zh-CN/descriptors.md)
 - [描述符目录](docs/zh-CN/descriptor-catalog.md)
 - [静电势与拟合电荷](docs/zh-CN/esp-api.md)
+- [精确紧束缚 IQA 能量分解](docs/zh-CN/energy-partition.md)
+- [变分 ALMO-xTB 能量分解与 COVP](docs/zh-CN/almo-eda.md)
 - [局部位阻与环几何](docs/zh-CN/local-geometry.md)
 - [报告、质量检查和导出](docs/zh-CN/descriptor-reports.md)
 - [可视化](docs/zh-CN/visualization.md)

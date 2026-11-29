@@ -39,6 +39,7 @@ constexpr const char *scfPatchSHA256 = "d8db37846002ebc19ed6808356cbd83304cc1608
 constexpr const char *propertiesPatchSHA256 = "56ea1fab2c624e37f851ce3d59d11d73d1a9abd6f9553c5464983c36c07ff817";
 constexpr const char *realSpacePatchSHA256 = "3a83f515c689230b58ff161d93df5e95e9bdf430785e3983f9258f38303e6e11";
 constexpr const char *energyPartitionPatchSHA256 = "0d672164c5080b1ae82ff1f8add0a9dcbf6d99b1a151972721b8d1fb4e14a930";
+constexpr const char *almoPatchSHA256 = "7f2d033b83671a4fccd108271777e8e26ee6634f6adfd9620171142512368e2a";
 constexpr std::array<int, 32> validSolvationGrids = {
     6, 14, 26, 38, 50, 74, 86, 110, 146, 170, 194, 230, 266, 302, 350, 434,
     590, 770, 974, 1202, 1454, 1730, 2030, 2354, 2702, 3074, 3470, 3890, 4334, 4802, 5294, 5810};
@@ -94,6 +95,10 @@ struct API {
   void (*setKeepEnergyPartition)(xtb_TEnvironment, xtb_TResults, int) = nullptr;
   int (*getEnergyPartition)(xtb_TEnvironment, xtb_TResults, int, int *,
                             int, double *, int, double *, int, double *) = nullptr;
+  int (*getALMOAPIVersion)() = nullptr;
+  void (*setKeepALMO)(xtb_TEnvironment, xtb_TResults, int) = nullptr;
+  int (*evalDensityFock)(xtb_TEnvironment, xtb_TResults, int, const double *,
+                         double *, double *, double *) = nullptr;
   void (*setKeepOverlap)(xtb_TEnvironment, xtb_TResults, bool) = nullptr;
   void (*getBasisSize)(xtb_TEnvironment, xtb_TResults, int *) = nullptr;
   void (*getOverlap)(xtb_TEnvironment, xtb_TResults, int, double *) = nullptr;
@@ -153,6 +158,7 @@ struct API {
     OPTIONAL(getRealSpaceAPIVersion); OPTIONAL(evalRealSpace);
     OPTIONAL(getEnergyPartitionAPIVersion); OPTIONAL(setKeepEnergyPartition);
     OPTIONAL(getEnergyPartition);
+    OPTIONAL(getALMOAPIVersion); OPTIONAL(setKeepALMO); OPTIONAL(evalDensityFock);
 #undef OPTIONAL
   }
   void check(xtb_TEnvironment env, const char *operation) const {
@@ -297,6 +303,22 @@ bool verifyEnergyPartition(const API &api) {
       record.get<int>("source.energy_partition_extension.api_version", 0) == 1 &&
       record.get<std::string>("source.energy_partition_extension.patch_sha256", "") == energyPartitionPatchSHA256 &&
       api.getEnergyPartitionAPIVersion() == 1;
+  } catch (const std::exception &) { return false; }
+}
+
+bool verifyALMO(const API &api) {
+  if (!api.getALMOAPIVersion || !api.setKeepALMO || !api.evalDensityFock)
+    return false;
+  try {
+    const auto prefix = fs::path(api.path).parent_path().parent_path();
+    boost::property_tree::ptree record;
+    boost::property_tree::read_json((prefix / "share/xtb/eled/build.json").string(), record);
+    std::string commit;
+    return verifyGFN0(api, commit) &&
+      record.get<int>("capabilities.almo_eda_api", 0) == 1 &&
+      record.get<int>("source.almo_eda_extension.api_version", 0) == 1 &&
+      record.get<std::string>("source.almo_eda_extension.patch_sha256", "") == almoPatchSHA256 &&
+      api.getALMOAPIVersion() == 1;
   } catch (const std::exception &) { return false; }
 }
 
@@ -469,6 +491,7 @@ static bool runMolImpl(const ROMol &mol, XTBResults &result, const XTBOptions &o
   result.propertiesExportVerified = verifyProperties(api);
   result.realSpaceExportVerified = verifyRealSpace(api);
   result.energyPartitionExportVerified = verifyEnergyPartition(api);
+  result.almoExportVerified = verifyALMO(api);
   if (method == 0 && !result.gfn0StateFixVerified)
     throw std::invalid_argument("Native GFN0 requires a verified patched xTB build; run tools/build_patched_xtb.sh");
   if (!result.basisExportVerified || !verifyDiagnostics(api))

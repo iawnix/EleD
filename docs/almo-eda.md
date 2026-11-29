@@ -60,7 +60,14 @@ the occupied ALMOs of $I$ and the occupied-orthogonal projected virtuals of $J$:
 
 $$\Delta E_{\text{CT}}^{(2)}(I \to J) = -\sum_{\sigma} \sum_{i \in \text{occ}(I)} \sum_{a \in \text{vir}(J)} \frac{|F_{ia}^{(I \to J)}|^2}{\varepsilon_a - \varepsilon_i} \le 0, \qquad \Delta q_{\text{CT}}^{(2)}(I \to J) = \sum_{\sigma} \sum_{i,a} \left(\frac{F_{ia}^{(I \to J)}}{\varepsilon_a - \varepsilon_i}\right)^2 \ge 0$$
 
-together with Mulliken and Löwdin fragment charge shifts across all four states
+together with **Complementary Occupied–Virtual Pairs (COVP)** obtained by exact SVD
+of the 2nd-order transition amplitude matrix $X_{ia}^{(I \to J)} = -F_{ia}^{(I \to J)} / (\varepsilon_a - \varepsilon_i) = \sum_k \sigma_k u_{ik} v_{ak}$:
+
+$$\Delta q_k^{\text{COVP}} = w_\sigma \sigma_k^2 \ge 0, \qquad \Delta E_k^{\text{COVP}} = w_\sigma \sigma_k (\mathbf{u}_k^T \mathbf{F}_{IJ} \mathbf{v}_k) = -w_\sigma \sigma_k^2 (\varepsilon_k^{\text{acc}} - \varepsilon_k^{\text{don}}) \le 0$$
+
+Each ordered pair's `covp_channels` sum **identically** to $\Delta E_{\text{CT}}^{(2)}(I \to J)$ and $\Delta q_{\text{CT}}^{(2)}(I \to J)$ (audited in `directional_ct["covp_summary"]`), and include donor/acceptor orbital energies and strictly non-negative Löwdin atom weights (`donor_atom_weights`, `acceptor_atom_weights`, `dominant_donor_atom`, `dominant_acceptor_atom`).
+
+Mulliken and Löwdin fragment charge shifts are reported across all four states
 (`promolecule` $\to$ `frozen` $\to$ `almo` $\to$ `scf`).
 
 ## Physics Scope and Caveats

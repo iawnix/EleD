@@ -62,9 +62,20 @@ def CheckBackend(backend, method, library=None, keepOverlap=False, reactivity=Fa
         energy = result.totalEnergyHartree
         charges = result.GetAtomicCharges()
         nao = result.numOrbitals
-        from .runtime import _native_esp_build, _native_realspace_api_version
+        from .runtime import (
+            _native_almo_eda_build,
+            _native_energy_partition_build,
+            _native_esp_build,
+            _native_realspace_api_version,
+        )
         lib_path = result.libraryPath
         rs_ver = int(_native_realspace_api_version(lib_path)) if lib_path else 0
+        ep_ok = bool(getattr(result, "energyPartitionExportVerified", False)) or (
+            bool(_native_energy_partition_build(lib_path)) if lib_path else False
+        )
+        almo_ok = bool(getattr(result, "almoExportVerified", False)) or (
+            bool(_native_almo_eda_build(lib_path)) if lib_path else False
+        )
         engine = {
             "library": lib_path,
             "sha256": result.librarySHA256,
@@ -79,11 +90,15 @@ def CheckBackend(backend, method, library=None, keepOverlap=False, reactivity=Fa
             "esp_api_verified": bool(_native_esp_build(lib_path)) if lib_path else False,
             "realspace_export_verified": getattr(result, "realSpaceExportVerified", rs_ver >= 1),
             "realspace_api_version": rs_ver,
+            "energy_partition_verified": ep_ok,
+            "almo_eda_verified": almo_ok,
             "overlap_retained": result.overlapRetained,
         }
     else:
         from . import XTBCalculator
         from .runtime import (
+            _native_almo_eda_build,
+            _native_energy_partition_build,
             _native_esp_build,
             _native_properties_build,
             _native_realspace_api_version,
@@ -104,6 +119,8 @@ def CheckBackend(backend, method, library=None, keepOverlap=False, reactivity=Fa
             engine["esp_api_verified"] = bool(_native_esp_build(lib_path))
             engine["realspace_export_verified"] = rs_ver >= 1
             engine["realspace_api_version"] = rs_ver
+            engine["energy_partition_verified"] = bool(_native_energy_partition_build(lib_path))
+            engine["almo_eda_verified"] = bool(_native_almo_eda_build(lib_path))
     if (energy is None or not math.isfinite(energy) or energy >= 0
             or nao is None or nao < 1 or len(charges) != 3
             or not all(math.isfinite(float(q)) for q in charges)
@@ -204,6 +221,16 @@ def main(argv=None):
             print(
                 f"{args.check} / {args.method}: OK, water energy "
                 f"{report['check']['total_energy_hartree']:.10f} Hartree"
+            )
+            eng = report["check"]["engine"]
+            print(
+                "Capabilities: "
+                f"basis={bool(eng.get('basis_export_verified') or eng.get('orbital_basis'))} "
+                f"esp={bool(eng.get('esp_api_verified'))} "
+                f"properties={bool(eng.get('properties_export_verified'))} "
+                f"realspace=v{int(eng.get('realspace_api_version') or 0)} "
+                f"energy_partition={bool(eng.get('energy_partition_verified') or eng.get('energy_partition_api'))} "
+                f"almo_eda={bool(eng.get('almo_eda_verified') or eng.get('almo_eda_api'))}"
             )
         elif report["status"] == "error":
             print(report["error"])

@@ -612,6 +612,7 @@ BOOST_PYTHON_MODULE(rdXTBTools) {
       .def("GetNuclearESP", nuclearESP,
            "Copy of exact electrostatic potential at nuclei (EPN, V_N) in Hartree/e, [atom].")
       .def_readonly("energyPartitionExportVerified", &XTBResults::energyPartitionExportVerified)
+      .def_readonly("almoExportVerified", &XTBResults::almoExportVerified)
       .def_readonly("energyPartitionFlags", &XTBResults::energyPartitionFlags)
       .add_property("energyPartitionRetained", hasEnergyPartition)
       .add_property("fermiEntropyEnergyHartree", epartFermiEnt)
