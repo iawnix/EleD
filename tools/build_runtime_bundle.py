@@ -65,7 +65,7 @@ def main():
     selected_lib = Path(selected_engine.get('path', selected_engine.get('library'))).resolve()
     if selected_lib != (runtime/'lib/libxtb.so').resolve():
         raise ValueError(f'runtime selected external libxtb ({selected_lib}) instead of {runtime/"lib/libxtb.so"}')
-    eled_version = doctor_report.get('version')
+    eled_version = (doctor_report.get('versions') or {}).get('eled') or doctor_report.get('version')
     args.output.mkdir(parents=True)
     # Archives can be large. Keep conda-pack's staging on the output filesystem,
     # rather than consuming a separate /tmp memory-filesystem quota.

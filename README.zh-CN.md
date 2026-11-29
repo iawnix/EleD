@@ -65,6 +65,7 @@ print(values["xtb_homo_ev"], values["xtb_lumo_ev"], values["xtb_gap_ev"])
 | 溶剂化与热化学 | ALPB/GBSA 隐式溶剂化位移、谐振频率、红外强度与 RRHO/qRRHO 热化学 | `CalcSolvationDescriptors`、`CalcVibrationalThermochemistry` |
 | 构象 | 均值、标准差、范围以及可选的电子能加权 | `RunConformerAnalysis` |
 | 报告 | 来源、单位、质量标记、缺失原因以及 JSONL/CSV 导出 | `CalcDescriptorReport`、`ExportDescriptorReports` |
+| 特征预设与冻结归档 | 统一预设（`fast_singlepoint`、`electronic_full`、`reactivity_full`、`noncovalent_complex`）与带 SHA256 校验的冻结特征归档（`records.jsonl`、`molecular_features.csv`、`features.npz`、`manifest.json`） | `ListFeaturePresets`、`ExtractFeatureRecord`、`BuildFeatureArchive`、`LoadFeatureArchive` |
 
 ## 在 RDKit 分子上直接可视化描述符
 
@@ -152,10 +153,12 @@ python -m eled doctor --check compiled --method GFN2-xTB
 - [变分 ALMO-xTB 能量分解与 COVP](docs/zh-CN/almo-eda.md)
 - [局部位阻与环几何](docs/zh-CN/local-geometry.md)
 - [报告、质量检查和导出](docs/zh-CN/descriptor-reports.md)
+- [统一特征预设与冻结归档](docs/zh-CN/feature-archive.md)
 - [可视化](docs/zh-CN/visualization.md)
 - [构象准备与 xTB 几何优化](docs/zh-CN/geometry-preparation.md)
 - [C++ 接口](docs/zh-CN/rdxtb-tools.md)
 - [原生后端构建](docs/zh-CN/xtb-patched-build.md)
+- [更新日志](CHANGELOG.md)
 
 应用模型训练、数据集和训练产物放在 EleD 仓库之外维护。公开包提供描述符报告
 和特征归档，外部研究工程可以直接消费这些产物。

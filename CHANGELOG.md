@@ -1,5 +1,58 @@
 # Changes
 
+## 0.18.0 — Tight-Binding IQA, variational ALMO-xTB EDA & COVP, unified feature presets and frozen archives
+
+- **Exact single-point Tight-Binding IQA energy partitioning (ABI v1, libxtb rebuild required)**:
+  - Added extended `libxtb` patch `xtb_energy_partition_export.patch` exporting exact
+    intra-atomic and inter-atomic Hamiltonian, repulsion, electrostatic/multipole,
+    2-body/3-body dispersion, halogen-bond, and implicit solvation energy matrices
+    (`keepEnergyPartition=True`).
+  - Added `CalcAtomicEnergyPartition`, `CalcFragmentEnergyPartition`, opt-in
+    `CalcDescriptorReport(..., includeEnergyPartition=True)`, C++ `rdXTBTools`
+    parity (`energyPartitionExportVerified`), and EN/ZH documentation
+    (`docs/energy-partition.md`, `docs/zh-CN/energy-partition.md`).
+- **Variational ALMO-xTB energy decomposition & COVP channels (ABI v1, libxtb rebuild required)**:
+  - Added extended `libxtb` patch `xtb_almo_eda_export.patch` exposing exact
+    fragment-resolved Hamiltonian/Fock/overlap evaluation for Stoll-DIIS +
+    projected-gradient backtracking ALMO-SCF.
+  - Added `CalcALMOEDA` with exact $\Delta E_{\text{INT}} = \Delta E_{\text{FRZ}} + \Delta E_{\text{POL}} + \Delta E_{\text{CT}}$
+    conservation, physical Frozen sub-decomposition (ES, Pauli, Disp, XB, Solv),
+    directional charge-transfer matrices, exact 2nd-order COVP SVD channels,
+    C++ `rdXTBTools` capability verification (`almoExportVerified`), and EN/ZH
+    documentation (`docs/almo-eda.md`, `docs/zh-CN/almo-eda.md`).
+- **Unified feature presets & frozen SHA256 feature archives**:
+  - Added `eled.feature_archive` (`FEATURE_ARCHIVE_PROTOCOL`, `FeaturePreset`,
+    `ListFeaturePresets`, `GetFeaturePreset`, `ExtractFeatureRecord`,
+    `BuildFeatureArchive`, `LoadFeatureArchive`) with 4 declarative presets
+    (`fast_singlepoint`, `electronic_full`, `reactivity_full`,
+    `noncovalent_complex`).
+  - Writes fixed-schema `records.jsonl`, `molecular_features.csv`, `features.npz`
+    (`np.nan` paired with explicit `*_valid_mask`, never zero-imputing missing
+    values), and SHA256-verified `manifest.json` with deterministic
+    `protocol_sha256`, failure recording, coverage fraction, and preserved RDKit
+    atom/bond ordering.
+  - Added EN/ZH documentation (`docs/feature-archive.md`, `docs/zh-CN/feature-archive.md`).
+- **Descriptor catalog contract (`role` / `representation` / `FilterDescriptors`) & descriptor hardening**:
+  - Upgraded `DescriptorCatalog()` entries with `role` (`descriptor` vs `audit`)
+    and `representation` (`scalar_invariant`, `equivariant_tensor`,
+    `pairwise_matrix`, `variable_orbital`), added `FilterDescriptors(...)`, and
+    graduated all 241 descriptor fields to `recommended` (`diagnostic: 12`,
+    `exploratory: 0`).
+  - Hardened Pipek–Mezey LMO atom summaries (`n_delocalized_orbitals`,
+    `mean_lone_pair_energy_ev`, `mean_bond_energy_ev`, `mean_lmo_centers`,
+    `lmo_electron_sum_e`).
+  - Hardened `CalcNCIDescriptors` with `alignPrincipalAxes=True`, symmetric
+    midpoint grid construction, `gridSpacingAngstrom=0.15`, and
+    `maxGridPoints=500000`, achieving machine-precision 3D rigid-body rotation
+    invariance.
+- **Diagnostics, physics audit fixes & packaging**:
+  - Added `energy_partition_export_available` and `almo_eda_export_available`
+    capability flags to `eled doctor` / `GetInstallationInfo()`.
+  - Fixed `tools/build_runtime_bundle.py` to read `eled_version` from
+    `doctor_report["versions"]["eled"]`.
+  - Audited and fixed descriptor physics edge cases, open-shell real-space ABI
+    handling, and pytest wheel resolution (`8984d2d`).
+
 ## 0.17.0 — Review fixes: aufbau frontier orbitals, exact descriptor definitions, one interface layer
 
 - **Repository scope**: removed application research from the EleD repository, as

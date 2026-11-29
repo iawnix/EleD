@@ -65,6 +65,7 @@ print(values["xtb_homo_ev"], values["xtb_lumo_ev"], values["xtb_gap_ev"])
 | Solvation & thermochemistry | ALPB/GBSA implicit solvation shifts, harmonic frequencies, IR intensities & RRHO/qRRHO thermochemistry | `CalcSolvationDescriptors`, `CalcVibrationalThermochemistry` |
 | Conformers | mean, standard deviation, range and optional electronic-energy weighting | `RunConformerAnalysis` |
 | Reports | provenance, units, quality flags, missing-value reasons and JSONL/CSV export | `CalcDescriptorReport`, `ExportDescriptorReports` |
+| Feature presets & archives | unified presets (`fast_singlepoint`, `electronic_full`, `reactivity_full`, `noncovalent_complex`) and SHA256-verified frozen archives (`records.jsonl`, `molecular_features.csv`, `features.npz`, `manifest.json`) | `ListFeaturePresets`, `ExtractFeatureRecord`, `BuildFeatureArchive`, `LoadFeatureArchive` |
 
 ## Visualizing descriptors on an RDKit molecule
 
@@ -152,10 +153,12 @@ python -m eled doctor --check compiled --method GFN2-xTB
 - [Variational ALMO-xTB energy decomposition & COVP](docs/almo-eda.md)
 - [Local steric and ring geometry](docs/local-geometry.md)
 - [Reports, quality and exports](docs/descriptor-reports.md)
+- [Unified feature presets and frozen archives](docs/feature-archive.md)
 - [Visualization](docs/visualization.md)
 - [Geometry preparation and xTB optimization](docs/geometry-preparation.md)
 - [C++ interface](docs/rdxtb-tools.md)
 - [Native backend build](docs/xtb-patched-build.md)
+- [Changelog](CHANGELOG.md)
 
 Application model training, datasets and trained artifacts are maintained outside
 the EleD repository. The public package supplies descriptor reports and feature

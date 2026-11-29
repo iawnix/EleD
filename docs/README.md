@@ -22,6 +22,7 @@ EleD 是基于 xTB 的 RDKit 电子结构描述符扩展。文档按实际使用
 | Variational ALMO-EDA / 变分 ALMO-xTB 分解 | [ALMO-xTB EDA & COVP](almo-eda.md) | [变分 ALMO-xTB 能量分解与 COVP](zh-CN/almo-eda.md) |
 | Local sterics and rings / 局部位阻与环 | [Local geometry](local-geometry.md) | [局部几何](zh-CN/local-geometry.md) |
 | Build reports / 生成报告 | [Reports and reactivity](descriptor-reports.md) | [报告与反应性](zh-CN/descriptor-reports.md) |
+| Feature presets & archives / 特征预设与归档 | [Feature presets and archives](feature-archive.md) | [统一特征预设与冻结归档](zh-CN/feature-archive.md) |
 | Explore results / 查看结果 | [Visualization](visualization.md) | [可视化](zh-CN/visualization.md) |
 | Export and scale / 导出与批量计算 | [Persistent batches](persistent-batches.md) · [Isolated batches](isolated-batches.md) | [持久化批处理](zh-CN/persistent-batches.md) · [隔离批处理](zh-CN/isolated-batches.md) |
 

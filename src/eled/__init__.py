@@ -47,6 +47,15 @@ from .esp_descriptors import (
     GenerateESPSurfaceGrid,
 )
 from .fod import CalcFODFromResult, RunFOD
+from .feature_archive import (
+    FEATURE_ARCHIVE_PROTOCOL,
+    BuildFeatureArchive,
+    ExtractFeatureRecord,
+    FeaturePreset,
+    GetFeaturePreset,
+    ListFeaturePresets,
+    LoadFeatureArchive,
+)
 from .fragment_eda import CalcFragmentInteraction
 from .geometry import ConformerGenerationResult, PrepareConformers
 from .local_geometry import (
@@ -154,6 +163,13 @@ __all__ = [
     "DescriptorCatalog",
     "DescriptorStatus",
     "FilterDescriptors",
+    "FEATURE_ARCHIVE_PROTOCOL",
+    "FeaturePreset",
+    "ListFeaturePresets",
+    "GetFeaturePreset",
+    "ExtractFeatureRecord",
+    "BuildFeatureArchive",
+    "LoadFeatureArchive",
     "CalcReactivityDescriptors",
     "RunReactivity",
     "ReactivityJob",
