@@ -63,21 +63,13 @@ def CheckBackend(backend, method, library=None, keepOverlap=False, reactivity=Fa
         charges = result.GetAtomicCharges()
         nao = result.numOrbitals
         from .runtime import (
-            _native_almo_eda_build,
-            _native_energy_partition_build,
             _native_esp_build,
             _native_realspace_api_version,
         )
         lib_path = result.libraryPath
         rs_ver = int(_native_realspace_api_version(lib_path)) if lib_path else 0
-        ep_ok = bool(getattr(result, "energyPartitionExportVerified", False)) or (
-            bool(_native_energy_partition_build(lib_path)) if lib_path else False
-        )
-        almo_ok = bool(getattr(result, "almoExportVerified", False)) or (
-            bool(_native_almo_eda_build(lib_path)) if lib_path else False
-        )
         engine = {
-            "library": lib_path,
+            "path": lib_path,
             "sha256": result.librarySHA256,
             "api_version": result.apiVersion,
             "parameter_file": result.parameterFile,
@@ -86,12 +78,12 @@ def CheckBackend(backend, method, library=None, keepOverlap=False, reactivity=Fa
             "native_gfn0_verified": result.gfn0StateFixVerified,
             "compiled_rdkit_version": rdXTBTools.rdkitVersion,
             "basis_export_verified": result.basisExportVerified,
-            "properties_export_verified": getattr(result, "propertiesExportVerified", False),
+            "properties_export_verified": result.propertiesExportVerified,
             "esp_api_verified": bool(_native_esp_build(lib_path)) if lib_path else False,
-            "realspace_export_verified": getattr(result, "realSpaceExportVerified", rs_ver >= 1),
+            "realspace_export_verified": result.realSpaceExportVerified,
             "realspace_api_version": rs_ver,
-            "energy_partition_verified": ep_ok,
-            "almo_eda_verified": almo_ok,
+            "energy_partition_verified": result.energyPartitionExportVerified,
+            "almo_eda_verified": result.almoExportVerified,
             "overlap_retained": result.overlapRetained,
         }
     else:
@@ -112,15 +104,14 @@ def CheckBackend(backend, method, library=None, keepOverlap=False, reactivity=Fa
         charges = result.GetAtomicCharges()
         nao = result.numOrbitals
         engine = dict(result.metadata["engine"])
-        lib_path = engine.get("path")
-        if lib_path:
-            rs_ver = int(_native_realspace_api_version(lib_path))
-            engine["properties_export_verified"] = bool(_native_properties_build(lib_path))
-            engine["esp_api_verified"] = bool(_native_esp_build(lib_path))
-            engine["realspace_export_verified"] = rs_ver >= 1
-            engine["realspace_api_version"] = rs_ver
-            engine["energy_partition_verified"] = bool(_native_energy_partition_build(lib_path))
-            engine["almo_eda_verified"] = bool(_native_almo_eda_build(lib_path))
+        lib_path = engine["path"]
+        rs_ver = int(_native_realspace_api_version(lib_path))
+        engine["properties_export_verified"] = bool(_native_properties_build(lib_path))
+        engine["esp_api_verified"] = bool(_native_esp_build(lib_path))
+        engine["realspace_export_verified"] = rs_ver == 2
+        engine["realspace_api_version"] = rs_ver
+        engine["energy_partition_verified"] = bool(_native_energy_partition_build(lib_path))
+        engine["almo_eda_verified"] = bool(_native_almo_eda_build(lib_path))
     if (energy is None or not math.isfinite(energy) or energy >= 0
             or nao is None or nao < 1 or len(charges) != 3
             or not all(math.isfinite(float(q)) for q in charges)

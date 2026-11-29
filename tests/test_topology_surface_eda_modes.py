@@ -22,7 +22,7 @@ from eled import (
     XTBOptions,
 )
 from eled.local_modes import HARTREE_BOHR2_TO_MDYN_A
-from eled.runtime import _find_xtb_library, _native_realspace_derivs_build
+from eled.runtime import _find_xtb_library, _native_realspace_build
 
 
 def _make_mol(smiles: str, seed: int = 17):
@@ -164,7 +164,7 @@ def test_fragment_eda_and_local_modes_input_guards():
 @pytest.fixture(scope='module')
 def library():
     path = _find_xtb_library(None)
-    if not _native_realspace_derivs_build(path):
+    if not _native_realspace_build(path):
         pytest.skip('verified realspace ABI v2 libxtb build required')
     return path
 

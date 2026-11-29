@@ -167,7 +167,7 @@ def _as_result(result) -> XTBResults:
     else:
         fields.update(solvent=result.solvent, solvationModel=result.solvationModel,
                       solvationGrid=result.solvationGrid)
-    if getattr(result, 'energyPartitionRetained', False):
+    if result.energyPartitionRetained:
         ep_flags = int(result.energyPartitionFlags)
         metadata['energy_partition_api'] = 1
         fields['energyPartitionFlags'] = ep_flags

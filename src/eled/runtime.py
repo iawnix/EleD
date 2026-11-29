@@ -19,13 +19,8 @@ _UPSTREAM_GFN0_COMMIT = '33fe381adde775c4992610c0f90d8914b7572bb5'
 _UPSTREAM_D4_SHA256 = '5c4022078296e46dfe6a21a36505ec07402bb1eee88448d735c588676dd6e61c'
 
 
-def _native_gfn0_build(path: str) -> dict | None:
-    """Recognize a verified local build without initializing GFN0 to probe it.
-
-    An API/program version alone does not identify the D4 fix. Check the build
-    capability and the actual selected library's digest. Missing, stale, or
-    malformed records simply leave GFN0 unavailable through the native API.
-    """
+def _load_verified_build_manifest(path: str) -> tuple[Path, Path, dict] | None:
+    """Load ``share/xtb/eled/build.json`` and verify it matches ``path``'s binary SHA256."""
     try:
         library = Path(path).resolve(strict=True)
         prefix = library.parent.parent
@@ -38,41 +33,49 @@ def _native_gfn0_build(path: str) -> dict | None:
         files = data.get('files')
         if not all(isinstance(value, dict) for value in (capabilities, source, files)):
             return None
-        fix = source.get('gfn0_fix', {})
-        upstream = (isinstance(fix, dict) and fix.get('kind') == 'upstream'
-                    and fix.get('commit') == source.get('commit') == _UPSTREAM_GFN0_COMMIT
-                    and fix.get('file_sha256') == _UPSTREAM_D4_SHA256)
-        if capabilities.get('native_gfn0') is not True or not upstream:
-            return None
         if (prefix / 'lib/libxtb.so').resolve(strict=True) != library:
             return None
-        library_hash = _fingerprint(library)
-        if files.get('lib/libxtb.so') != library_hash:
+        if files.get('lib/libxtb.so') != _fingerprint(library):
             return None
-        return {'manifest': str(record), 'manifest_sha256': _fingerprint(record),
-                'library_sha256': library_hash, 'patch_sha256': source.get('patch_sha256'),
-                'fix_kind': 'upstream',
-                'source_commit': source.get('commit')}
+        return library, record, data
     except (OSError, ValueError):
         return None
 
 
+def _native_gfn0_build(path: str) -> dict | None:
+    """Recognize a verified local build without initializing GFN0 to probe it.
+
+    An API/program version alone does not identify the D4 fix. Check the build
+    capability and the actual selected library's digest. Missing, stale, or
+    malformed records simply leave GFN0 unavailable through the native API.
+    """
+    loaded = _load_verified_build_manifest(path)
+    if loaded is None:
+        return None
+    library, record, data = loaded
+    capabilities = data['capabilities']
+    source = data['source']
+    fix = source.get('gfn0_fix', {})
+    upstream = (
+        isinstance(fix, dict)
+        and fix.get('kind') == 'upstream'
+        and fix.get('commit') == source.get('commit') == _UPSTREAM_GFN0_COMMIT
+        and fix.get('file_sha256') == _UPSTREAM_D4_SHA256
+    )
+    if capabilities.get('native_gfn0') is not True or not upstream:
+        return None
+    return {
+        'manifest': str(record),
+        'manifest_sha256': _fingerprint(record),
+        'library_sha256': _fingerprint(library),
+        'patch_sha256': source.get('patch_sha256'),
+        'fix_kind': 'upstream',
+        'source_commit': source.get('commit'),
+    }
+
+
 _BASIS_EXPORT_PATCH = '3c18bd5e5c418910e9873e915478458026dba6228cbe19eb0da32fde6f106e2c'
 _SCF_DIAGNOSTICS_PATCH = 'd8db37846002ebc19ed6808356cbd83304cc1608915e69956c1a7afc174d18fd'
-
-
-def _native_diagnostics_build(path):
-    try:
-        if not _native_gfn0_build(path): return False
-        record = Path(path).resolve().parent.parent/'share/xtb/eled/build.json'
-        data = json.loads(record.read_text())
-        extension = data['source']['diagnostics_extension']
-        return (data['capabilities']['scf_diagnostics_api'] == extension['api_version'] == 1 and
-                extension['patch_sha256'] == _SCF_DIAGNOSTICS_PATCH)
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
-
-
 _ESP_EXPORT_PATCH = 'aca69861eaf5e25b5437553c1a7f3c6117091c7abc3e6b3ab900109f50b70cd0'
 _PROPERTIES_EXPORT_PATCH = '56ea1fab2c624e37f851ce3d59d11d73d1a9abd6f9553c5464983c36c07ff817'
 _REALSPACE_EXPORT_PATCH = '3a83f515c689230b58ff161d93df5e95e9bdf430785e3983f9258f38303e6e11'
@@ -80,88 +83,97 @@ _ENERGY_PARTITION_EXPORT_PATCH = '0d672164c5080b1ae82ff1f8add0a9dcbf6d99b1a15197
 _ALMO_EDA_EXPORT_PATCH = '7f2d033b83671a4fccd108271777e8e26ee6634f6adfd9620171142512368e2a'
 
 
-def _native_esp_build(path):
+def _has_extension_abi(
+    path: str,
+    *,
+    capability_key: str,
+    extension_key: str,
+    api_version: int,
+    patch_sha256: str,
+) -> bool:
+    if _native_gfn0_build(path) is None:
+        return False
+    loaded = _load_verified_build_manifest(path)
+    if loaded is None:
+        return False
+    _, _, data = loaded
+    extension = data['source'].get(extension_key)
+    if not isinstance(extension, dict):
+        return False
+    return (
+        data['capabilities'].get(capability_key) == extension.get('api_version') == api_version
+        and extension.get('patch_sha256') == patch_sha256
+    )
+
+
+def _native_diagnostics_build(path: str) -> bool:
+    return _has_extension_abi(
+        path,
+        capability_key='scf_diagnostics_api',
+        extension_key='diagnostics_extension',
+        api_version=1,
+        patch_sha256=_SCF_DIAGNOSTICS_PATCH,
+    )
+
+
+def _native_esp_build(path: str) -> bool:
     """Verify ESP source identity and the selected binary, without an engine call."""
-    try:
-        if not _native_gfn0_build(path):
-            return False
-        record = Path(path).resolve().parent.parent/'share/xtb/eled/build.json'
-        data = json.loads(record.read_text())
-        extension = data['source']['esp_extension']
-        return (data['capabilities']['esp_api'] == extension['api_version'] == 1
-                and extension['patch_sha256'] == _ESP_EXPORT_PATCH)
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+    return _has_extension_abi(
+        path,
+        capability_key='esp_api',
+        extension_key='esp_extension',
+        api_version=1,
+        patch_sha256=_ESP_EXPORT_PATCH,
+    )
 
 
-def _native_properties_build(path):
+def _native_properties_build(path: str) -> bool:
     """Verify extended-properties ABI identity for the selected binary."""
-    try:
-        if not _native_gfn0_build(path):
-            return False
-        record = Path(path).resolve().parent.parent/'share/xtb/eled/build.json'
-        data = json.loads(record.read_text())
-        extension = data['source']['properties_extension']
-        return (data['capabilities']['properties_api'] == extension['api_version'] == 1
-                and extension['patch_sha256'] == _PROPERTIES_EXPORT_PATCH)
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+    return _has_extension_abi(
+        path,
+        capability_key='properties_api',
+        extension_key='properties_extension',
+        api_version=1,
+        patch_sha256=_PROPERTIES_EXPORT_PATCH,
+    )
 
 
-def _native_realspace_api_version(path) -> int:
-    """Return verified real-space wavefunction ABI version (0, 1, or 2)."""
-    try:
-        if not _native_gfn0_build(path):
-            return 0
-        record = Path(path).resolve().parent.parent / 'share/xtb/eled/build.json'
-        data = json.loads(record.read_text())
-        extension = data['source']['realspace_extension']
-        cap = data['capabilities']['realspace_api']
-        ver = extension['api_version']
-        sha = extension['patch_sha256']
-        if cap == ver == 2 and sha == _REALSPACE_EXPORT_PATCH:
-            return 2
-        return 0
-    except (OSError, ValueError, KeyError, TypeError):
-        return 0
+def _native_realspace_build(path: str) -> bool:
+    """Verify real-space wavefunction ABI v2 identity for the selected binary."""
+    return _has_extension_abi(
+        path,
+        capability_key='realspace_api',
+        extension_key='realspace_extension',
+        api_version=2,
+        patch_sha256=_REALSPACE_EXPORT_PATCH,
+    )
 
 
-def _native_realspace_build(path):
-    """Verify real-space wavefunction ABI identity (v1 or v2) for the selected binary."""
-    return _native_realspace_api_version(path) >= 1
+def _native_realspace_api_version(path: str) -> int:
+    """Return verified real-space wavefunction ABI version (2 or 0)."""
+    return 2 if _native_realspace_build(path) else 0
 
 
-def _native_realspace_derivs_build(path):
-    """Verify real-space wavefunction ABI v2 (analytical derivatives/ELF/LOL/NCI)."""
-    return _native_realspace_api_version(path) >= 2
-
-
-def _native_energy_partition_build(path):
+def _native_energy_partition_build(path: str) -> bool:
     """Verify exact tight-binding IQA energy-partitioning ABI v1 for the selected binary."""
-    try:
-        if not _native_gfn0_build(path):
-            return False
-        record = Path(path).resolve().parent.parent / 'share/xtb/eled/build.json'
-        data = json.loads(record.read_text())
-        extension = data['source']['energy_partition_extension']
-        return (data['capabilities']['energy_partition_api'] == extension['api_version'] == 1
-                and extension['patch_sha256'] == _ENERGY_PARTITION_EXPORT_PATCH)
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+    return _has_extension_abi(
+        path,
+        capability_key='energy_partition_api',
+        extension_key='energy_partition_extension',
+        api_version=1,
+        patch_sha256=_ENERGY_PARTITION_EXPORT_PATCH,
+    )
 
 
-def _native_almo_eda_build(path):
+def _native_almo_eda_build(path: str) -> bool:
     """Verify ALMO-EDA density/Fock evaluation ABI v1 for the selected binary."""
-    try:
-        if not _native_gfn0_build(path):
-            return False
-        record = Path(path).resolve().parent.parent / 'share/xtb/eled/build.json'
-        data = json.loads(record.read_text())
-        extension = data['source']['almo_eda_extension']
-        return (data['capabilities']['almo_eda_api'] == extension['api_version'] == 1
-                and extension['patch_sha256'] == _ALMO_EDA_EXPORT_PATCH)
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+    return _has_extension_abi(
+        path,
+        capability_key='almo_eda_api',
+        extension_key='almo_eda_extension',
+        api_version=1,
+        patch_sha256=_ALMO_EDA_EXPORT_PATCH,
+    )
 
 
 def _extended_libxtb_build(path: str) -> dict | None:
@@ -194,24 +206,26 @@ def _require_extended_libxtb(path: str) -> dict:
 
 def _native_basis_build(path: str) -> dict | None:
     """Recognize the reviewed optional basis ABI for the selected binary."""
-    try:
-        library = Path(path).resolve(strict=True)
-        prefix = library.parent.parent
-        record = prefix / 'share/xtb/eled/build.json'
-        data = json.loads(record.read_text())
-        extension = data['source']['basis_extension']
-        if (data['schema_version'] != 1 or data['capabilities']['orbital_basis_api'] != 1
-                or extension['api_version'] != 1 or extension['patch_sha256'] != _BASIS_EXPORT_PATCH
-                or (prefix / 'lib/libxtb.so').resolve(strict=True) != library):
-            return None
-        fingerprint = _fingerprint(library)
-        if data['files']['lib/libxtb.so'] != fingerprint:
-            return None
-        return {'api_version': 1, 'library_sha256': fingerprint,
-                'patch_sha256': extension['patch_sha256'], 'manifest': str(record),
-                'manifest_sha256': _fingerprint(record), 'source_commit': data['source']['commit']}
-    except (OSError, ValueError, KeyError, TypeError):
+    loaded = _load_verified_build_manifest(path)
+    if loaded is None:
         return None
+    library, record, data = loaded
+    extension = data['source'].get('basis_extension')
+    if (
+        not isinstance(extension, dict)
+        or data['capabilities'].get('orbital_basis_api') != 1
+        or extension.get('api_version') != 1
+        or extension.get('patch_sha256') != _BASIS_EXPORT_PATCH
+    ):
+        return None
+    return {
+        'api_version': 1,
+        'library_sha256': _fingerprint(library),
+        'patch_sha256': extension['patch_sha256'],
+        'manifest': str(record),
+        'manifest_sha256': _fingerprint(record),
+        'source_commit': data['source'].get('commit'),
+    }
 
 
 def _find_xtb_library(library=None) -> str:

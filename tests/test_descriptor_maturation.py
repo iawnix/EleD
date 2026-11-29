@@ -28,7 +28,7 @@ from eled import (
     XTBCalculator,
     XTBOptions,
 )
-from eled.runtime import _find_xtb_library, _native_realspace_derivs_build
+from eled.runtime import _find_xtb_library, _native_realspace_build
 
 
 def _has_realspace_v2() -> bool:
@@ -36,7 +36,7 @@ def _has_realspace_v2() -> bool:
         lib = _find_xtb_library()
     except Exception:
         return False
-    return bool(_native_realspace_derivs_build(lib))
+    return bool(_native_realspace_build(lib))
 
 
 def _embed(smiles: str, seed: int = 17) -> Chem.Mol:

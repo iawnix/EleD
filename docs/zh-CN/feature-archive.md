@@ -74,5 +74,6 @@ arr = archive["arrays"]
 ### 安全与可追溯性保证
 
 - **默认禁止覆盖已有归档**：若 `outputDir` 已存在，`BuildFeatureArchive` 默认抛出 `FileExistsError`，必须显式传入 `overwrite=True` 才允许覆盖。
+- **复用批处理执行与原子落盘**：主单点计算直接复用 `RunXTBBatch`（支持 `cache`、`maxWorkers`、`timeout` 与 `isolate=True` 进程隔离），所有归档文件通过临时文件 + `os.replace` 原子写入。
 - **自动 SHA256 完整性校验**：`LoadFeatureArchive(..., verifyChecksums=True)` 会重新计算 `records.jsonl`、`molecular_features.csv` 和 `features.npz` 的 SHA256 并与 `manifest.json["files_sha256"]` 比对，发现任何篡改或损坏立即抛出 `ValueError`。
 - **确定性协议哈希**：`manifest["protocol_sha256"]` 对协议 ID、schema 版本、预设、实际生效的 `XTBOptions`、等变开关和排序后的列名做哈希，便于下游独立研究仓库精确记录与校验特征协议版本。

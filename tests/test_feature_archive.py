@@ -121,6 +121,9 @@ def test_build_and_load_validation_errors(tmp_path: Path):
     with pytest.raises(ValueError, match='fragmentsList'):
         eled.BuildFeatureArchive([mol, mol], tmp_path / 'bad_frags', fragmentsList=[[[0]]])
 
+    with pytest.raises(ValueError, match='requires fragmentsList'):
+        eled.BuildFeatureArchive([mol], tmp_path / 'missing_frags', preset='noncovalent_complex')
+
     existing = tmp_path / 'already_there'
     existing.mkdir()
     with pytest.raises(FileExistsError, match='already exists'):
@@ -313,3 +316,28 @@ def test_build_and_load_archive_roundtrip_with_failure_and_tamper(tmp_path: Path
     # Skipping checksum verification still allows inspection when explicitly requested.
     inspected = eled.LoadFeatureArchive(out_dir, verifyChecksums=False, loadRecords=False)
     assert inspected['records'] is None
+
+    # BuildFeatureArchive reuses RunXTBBatch cache across archive runs.
+    cache = eled.XTBCache()
+    eled.BuildFeatureArchive([h2o], tmp_path / 'cache_run_1', preset='fast_singlepoint', cache=cache)
+    assert len(cache) == 1
+    eled.BuildFeatureArchive([h2o], tmp_path / 'cache_run_2', preset='fast_singlepoint', cache=cache)
+    assert len(cache) == 1
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _has_extended_xtb(), reason='extended libxtb not available')
+def test_doctor_engine_schema_unified_between_native_and_compiled():
+    from eled.diagnostics import CheckBackend
+
+    doc_nat = CheckBackend('native', 'GFN2-xTB')
+    doc_cmp = CheckBackend('compiled', 'GFN2-xTB')
+    for doc in (doc_nat, doc_cmp):
+        eng = doc['engine']
+        assert 'path' in eng and eng['path']
+        assert 'library' not in eng
+        assert eng['energy_partition_verified'] is True
+        assert eng['almo_eda_verified'] is True
+        assert eng['realspace_api_version'] == 2
+        assert eng['realspace_export_verified'] is True
+    assert Path(doc_nat['engine']['path']).resolve() == Path(doc_cmp['engine']['path']).resolve()

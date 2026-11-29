@@ -74,5 +74,6 @@ Every archive directory contains four deterministic, checksummed files:
 ### Safety and reproducibility guarantees
 
 - **Immutability by default**: `BuildFeatureArchive` raises `FileExistsError` if `outputDir` already exists unless `overwrite=True` is explicitly passed.
+- **Atomic writes & shared batch execution**: Primary single-point calculations run through `RunXTBBatch` (supporting `cache`, `maxWorkers`, `timeout`, and `isolate=True`), and all archive files are written via temporary files + `os.replace`.
 - **Checksum verification**: `LoadFeatureArchive(..., verifyChecksums=True)` recomputes SHA256 hashes for `records.jsonl`, `molecular_features.csv`, and `features.npz` against `manifest.json["files_sha256"]` and raises `ValueError` on any mismatch.
 - **Deterministic protocol hash**: `manifest["protocol_sha256"]` hashes the protocol ID, schema version, preset, effective `XTBOptions`, equivariant flag, and sorted column lists so downstream research repositories can verify exact feature-protocol compatibility.

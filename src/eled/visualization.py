@@ -503,7 +503,7 @@ def BuildFragmentVisualData(mol, report, *, atomField=None, bondField=None):
     _validate_provenance(mol, report)
     records, normalized_pairs, section = _extract_fragments(report, required=False)
     natoms = int(mol.GetNumAtoms())
-    nbonds = int(mol.GetNumBonds()) if hasattr(mol, 'GetNumBonds') else 0
+    nbonds = int(mol.GetNumBonds())
     assignments = {}
     for record in records:
         for index in record['atom_indices']:
@@ -529,7 +529,7 @@ def BuildFragmentVisualData(mol, report, *, atomField=None, bondField=None):
             'end_atom_index': bond.GetEndAtomIdx(),
             'value': bond_values.get(bond.GetIdx()),
         }
-        for bond in (mol.GetBonds() if hasattr(mol, 'GetBonds') else ())
+        for bond in mol.GetBonds()
     ]
     return {
         'atom_field': atomField,

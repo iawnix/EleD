@@ -62,10 +62,10 @@ def main():
             'install the compiled wheel into runtime (not an editable checkout) before bundling'
         )
     selected_engine = doctor_report['check']['engine']
-    selected_lib = Path(selected_engine.get('path', selected_engine.get('library'))).resolve()
+    selected_lib = Path(selected_engine['path']).resolve()
     if selected_lib != (runtime/'lib/libxtb.so').resolve():
         raise ValueError(f'runtime selected external libxtb ({selected_lib}) instead of {runtime/"lib/libxtb.so"}')
-    eled_version = (doctor_report.get('versions') or {}).get('eled') or doctor_report.get('version')
+    eled_version = doctor_report['versions']['eled']
     args.output.mkdir(parents=True)
     # Archives can be large. Keep conda-pack's staging on the output filesystem,
     # rather than consuming a separate /tmp memory-filesystem quota.

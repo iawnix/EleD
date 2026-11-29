@@ -14,18 +14,24 @@ from collections.abc import Mapping, Sequence
 import csv
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
+import fnmatch
+from functools import lru_cache
 import hashlib
 import importlib.metadata
+import io
 import json
+import os
 from pathlib import Path
+import tempfile
 import time
 from typing import Any
 
 import numpy as np
 
 from .almo_eda import CalcALMOEDA
+from .batch import RunXTBBatch
 from .calculator import XTBCalculator
-from .energy_partition import CalcAtomicEnergyPartition, CalcFragmentEnergyPartition
+from .descriptor_catalog import FilterDescriptors
 from .fod import RunFOD
 from .options import XTBOptions
 from .reactivity import RunReactivity
@@ -168,6 +174,64 @@ def _normalize_fragments_for_iqa(fragments: Any) -> dict[str, list[int]]:
     return {f'frag_{i}': list(map(int, v)) for i, v in enumerate(fragments)}
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    with tempfile.NamedTemporaryFile(
+        mode='w', encoding='utf-8', newline='', dir=path.parent, delete=False
+    ) as handle:
+        tmp = Path(handle.name)
+        try:
+            handle.write(text)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _atomic_write_npz(path: Path, payload: Mapping[str, Any]) -> None:
+    with tempfile.NamedTemporaryFile(
+        mode='wb', suffix='.npz', dir=path.parent, delete=False
+    ) as handle:
+        tmp = Path(handle.name)
+        try:
+            np.savez_compressed(handle, **payload)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+@lru_cache(maxsize=1)
+def _excluded_molecular_patterns() -> tuple[str, ...]:
+    """Derive non-invariant/audit molecular key patterns from DescriptorCatalog."""
+    audit_mol = FilterDescriptors(section='molecular', role='audit').get('molecular', {})
+    equiv_mol = FilterDescriptors(section='molecular', representation='equivariant_tensor').get('molecular', {})
+    return tuple(
+        sorted(
+            set(audit_mol)
+            | set(equiv_mol)
+            | {
+                'xtb_method',       # provenance metadata string (stored in provenance.method)
+                'xtb_dip_ebohr',    # unit-duplicate of scalar_invariant xtb_dip_debye
+                'homo_n_orb',       # degeneracy count (audit)
+                'lumo_n_orb',       # degeneracy count (audit)
+                '*_cx_a',           # Cartesian frontier orbital centroid (equivariant)
+                '*_cy_a',
+                '*_cz_a',
+            }
+        )
+    )
+
+
+def _is_scalar_invariant_molecular_key(key: str) -> bool:
+    return not any(fnmatch.fnmatchcase(key, pat) for pat in _excluded_molecular_patterns())
+
+
 def _extract_scalar_features_from_report(
     report: dict[str, Any],
     natoms: int,
@@ -182,17 +246,12 @@ def _extract_scalar_features_from_report(
     dict[str, Any],
 ]:
     """Flatten report sections into fixed-role scalar-invariant mol/atom/bond dicts + 3D equivariant dict."""
-    # Molecular scalars: exclude audit/index/count fields and raw Cartesian dipole components.
+    # Molecular scalars: filter via catalog audit/equivariant definitions.
     mol_vals: dict[str, float | None] = {}
     mol_missing: dict[str, str] = {}
     rep_missing = report.get('missing', {})
     for key, val in report['values'].items():
-        if key == 'xtb_method' or isinstance(val, (str, bool)):
-            continue
-        if key.startswith('xtb_n_') or key.endswith('_idx') or key.startswith('xtb_dip_'):
-            if key != 'xtb_dip_debye':
-                continue
-        if key.endswith(('_cx_a', '_cy_a', '_cz_a')):
+        if not _is_scalar_invariant_molecular_key(key):
             continue
         fval = _finite_float_or_none(val)
         mol_vals[key] = fval
@@ -367,37 +426,19 @@ def _extract_scalar_features_from_report(
     return mol_vals, mol_missing, atom_cols, atom_missing, bond_cols, bond_missing, equivariant
 
 
-def ExtractFeatureRecord(
+def _extract_feature_record_from_result(
     mol: Any,
+    sp_res: Any,
     *,
-    preset: str | FeaturePreset = 'electronic_full',
-    recordId: str | None = None,
-    options: XTBOptions | None = None,
-    fragments: Any = None,
-    includeEquivariant: bool = True,
-    includeRawReport: bool = False,
+    cfg: FeaturePreset,
+    recordId: str | None,
+    base_opts: XTBOptions,
+    sp_opts: XTBOptions,
+    fragments: Any,
+    includeEquivariant: bool,
+    includeRawReport: bool,
+    started: float,
 ) -> dict[str, Any]:
-    """Extract a unified, fixed-schema feature record for one RDKit 3D molecule."""
-    from rdkit import Chem
-
-    cfg = GetFeaturePreset(preset)
-    if not isinstance(mol, Chem.Mol):
-        raise TypeError('mol must be an RDKit Mol')
-    if not isinstance(includeEquivariant, bool):
-        raise ValueError('includeEquivariant must be bool')
-    if not isinstance(includeRawReport, bool):
-        raise ValueError('includeRawReport must be bool')
-    if cfg.requires_fragments and fragments is None:
-        raise ValueError(f'preset {cfg.name!r} requires explicit fragments')
-
-    base_opts = options or XTBOptions()
-    sp_opts = replace(
-        base_opts,
-        keepOverlap=bool(cfg.keep_overlap),
-        keepEnergyPartition=bool(cfg.keep_energy_partition),
-    )
-
-    started = time.perf_counter()
     natoms = int(mol.GetNumAtoms())
     nbonds = int(mol.GetNumBonds())
     conf = mol.GetConformer(sp_opts.confId)
@@ -408,8 +449,6 @@ def ExtractFeatureRecord(
     atomic_numbers = [int(a.GetAtomicNum()) for a in mol.GetAtoms()]
     bond_pairs = [[int(b.GetBeginAtomIdx()), int(b.GetEndAtomIdx())] for b in mol.GetBonds()]
 
-    calc = XTBCalculator(**sp_opts.ToDict())
-    sp_res = calc.Calculate(mol)
     iqa_frags = _normalize_fragments_for_iqa(fragments) if fragments is not None else None
     report = CalcDescriptorReport(
         mol,
@@ -559,6 +598,51 @@ def ExtractFeatureRecord(
     return json.loads(json.dumps(record, allow_nan=False))
 
 
+def ExtractFeatureRecord(
+    mol: Any,
+    *,
+    preset: str | FeaturePreset = 'electronic_full',
+    recordId: str | None = None,
+    options: XTBOptions | None = None,
+    fragments: Any = None,
+    includeEquivariant: bool = True,
+    includeRawReport: bool = False,
+) -> dict[str, Any]:
+    """Extract a unified, fixed-schema feature record for one RDKit 3D molecule."""
+    from rdkit import Chem
+
+    cfg = GetFeaturePreset(preset)
+    if not isinstance(mol, Chem.Mol):
+        raise TypeError('mol must be an RDKit Mol')
+    if not isinstance(includeEquivariant, bool):
+        raise ValueError('includeEquivariant must be bool')
+    if not isinstance(includeRawReport, bool):
+        raise ValueError('includeRawReport must be bool')
+    if cfg.requires_fragments and fragments is None:
+        raise ValueError(f'preset {cfg.name!r} requires explicit fragments')
+
+    base_opts = options or XTBOptions()
+    sp_opts = replace(
+        base_opts,
+        keepOverlap=bool(cfg.keep_overlap),
+        keepEnergyPartition=bool(cfg.keep_energy_partition),
+    )
+    started = time.perf_counter()
+    sp_res = XTBCalculator(**sp_opts.ToDict()).Calculate(mol)
+    return _extract_feature_record_from_result(
+        mol,
+        sp_res,
+        cfg=cfg,
+        recordId=recordId,
+        base_opts=base_opts,
+        sp_opts=sp_opts,
+        fragments=fragments,
+        includeEquivariant=includeEquivariant,
+        includeRawReport=includeRawReport,
+        started=started,
+    )
+
+
 def BuildFeatureArchive(
     molecules: Sequence[Any],
     outputDir: str | Path,
@@ -570,14 +654,22 @@ def BuildFeatureArchive(
     includeEquivariant: bool = True,
     metadata: Mapping[str, Any] | None = None,
     overwrite: bool = False,
+    cache: Any = None,
+    maxWorkers: int = 1,
+    timeout: float | None = None,
+    isolate: bool = False,
 ) -> dict[str, Any]:
     """Extract features for a batch of RDKit molecules and write a checksummed frozen archive.
 
+    Primary single-point calculations run through :func:`RunXTBBatch`, inheriting
+    EleD's cache, worker-pool, timeout, and subprocess-isolation support.
     Writes ``records.jsonl``, ``molecular_features.csv``, ``features.npz`` (using
     ``np.nan`` + explicit boolean ``*_valid_mask`` — never zero-imputing missing
-    values), and ``manifest.json`` with protocol and file SHA256 hashes.
+    values), and ``manifest.json`` atomically with protocol and file SHA256 hashes.
     """
     cfg = GetFeaturePreset(preset)
+    if not isinstance(includeEquivariant, bool):
+        raise ValueError('includeEquivariant must be bool')
     mols = list(molecules)
     if not mols:
         raise ValueError('molecules must be non-empty')
@@ -591,6 +683,8 @@ def BuildFeatureArchive(
         if len(frags_seq) != len(mols):
             raise ValueError('fragmentsList length must match molecules')
     else:
+        if cfg.requires_fragments:
+            raise ValueError(f'preset {cfg.name!r} requires fragmentsList')
         frags_seq = [None] * len(mols)
 
     out_dir = Path(outputDir)
@@ -601,18 +695,42 @@ def BuildFeatureArchive(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     base_opts = options or XTBOptions()
+    effective_opts = replace(
+        base_opts,
+        keepOverlap=bool(cfg.keep_overlap),
+        keepEnergyPartition=bool(cfg.keep_energy_partition),
+    )
+    sp_results = RunXTBBatch(
+        mols,
+        options=effective_opts,
+        cache=cache,
+        returnExceptions=True,
+        maxWorkers=maxWorkers,
+        timeout=timeout,
+        isolate=isolate,
+    )
+
     records: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
 
-    for mol, rid, frags in zip(mols, ids, frags_seq):
+    for mol, sp_res, rid, frags in zip(mols, sp_results, ids, frags_seq):
+        started = time.perf_counter()
         try:
-            rec = ExtractFeatureRecord(
+            if isinstance(sp_res, Exception):
+                raise sp_res
+            if cfg.requires_fragments and frags is None:
+                raise ValueError(f'preset {cfg.name!r} requires explicit fragments')
+            rec = _extract_feature_record_from_result(
                 mol,
-                preset=cfg,
+                sp_res,
+                cfg=cfg,
                 recordId=rid,
-                options=base_opts,
+                base_opts=base_opts,
+                sp_opts=effective_opts,
                 fragments=frags,
                 includeEquivariant=includeEquivariant,
+                includeRawReport=False,
+                started=started,
             )
             records.append(rec)
         except Exception as exc:
@@ -724,27 +842,29 @@ def BuildFeatureArchive(
         atom_slices[m_i] = [a_start, len(atom_z_list)]
         bond_slices[m_i] = [b_start, len(bond_idx_list)]
 
-    # 1. Write records.jsonl
+    # 1. Atomically write records.jsonl
     jsonl_path = out_dir / 'records.jsonl'
-    with jsonl_path.open('w', encoding='utf-8') as fh:
-        for r in records:
-            fh.write(json.dumps(r, allow_nan=False) + '\n')
+    _atomic_write_text(
+        jsonl_path,
+        ''.join(json.dumps(r, allow_nan=False) + '\n' for r in records),
+    )
 
-    # 2. Write molecular_features.csv (empty cell for None, never 0!)
+    # 2. Atomically write molecular_features.csv (empty cell for None, never 0!)
     csv_path = out_dir / 'molecular_features.csv'
-    with csv_path.open('w', encoding='utf-8', newline='') as fh:
-        writer = csv.writer(fh)
-        writer.writerow(['record_id', 'status', 'num_atoms', 'num_bonds', *mol_col_names])
-        for r in records:
-            writer.writerow([
-                r['record_id'],
-                r['status'],
-                r['num_atoms'],
-                r['num_bonds'],
-                *('' if r['molecular'].get(c) is None else repr(r['molecular'][c]) for c in mol_col_names),
-            ])
+    csv_buf = io.StringIO(newline='')
+    writer = csv.writer(csv_buf)
+    writer.writerow(['record_id', 'status', 'num_atoms', 'num_bonds', *mol_col_names])
+    for r in records:
+        writer.writerow([
+            r['record_id'],
+            r['status'],
+            r['num_atoms'],
+            r['num_bonds'],
+            *('' if r['molecular'].get(c) is None else repr(r['molecular'][c]) for c in mol_col_names),
+        ])
+    _atomic_write_text(csv_path, csv_buf.getvalue())
 
-    # 3. Write features.npz
+    # 3. Atomically write features.npz
     npz_path = out_dir / 'features.npz'
     n_atoms_tot = len(atom_z_list)
     n_bonds_tot = len(bond_idx_list)
@@ -803,14 +923,9 @@ def BuildFeatureArchive(
             if atom_quad_list
             else np.zeros((0, 6), dtype=np.float64)
         )
-    np.savez_compressed(npz_path, **npz_payload)
+    _atomic_write_npz(npz_path, npz_payload)
 
-    # 4. Write manifest.json with deterministic protocol SHA256 and file SHA256s.
-    effective_opts = replace(
-        base_opts,
-        keepOverlap=bool(cfg.keep_overlap),
-        keepEnergyPartition=bool(cfg.keep_energy_partition),
-    )
+    # 4. Atomically write manifest.json with deterministic protocol SHA256 and file SHA256s.
     protocol_descriptor = {
         'protocol_id': FEATURE_ARCHIVE_PROTOCOL,
         'schema_version': FEATURE_ARCHIVE_SCHEMA_VERSION,
@@ -856,7 +971,7 @@ def BuildFeatureArchive(
         'user_metadata': dict(metadata) if metadata is not None else {},
     }
     manifest_path = out_dir / 'manifest.json'
-    manifest_path.write_text(json.dumps(manifest, indent=2, allow_nan=False) + '\n', encoding='utf-8')
+    _atomic_write_text(manifest_path, json.dumps(manifest, indent=2, allow_nan=False) + '\n')
     return manifest
 
 
