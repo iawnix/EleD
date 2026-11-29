@@ -299,7 +299,7 @@ def _fit(
         tuple(map(float, predicted)),
         tuple(map(float, residual)),
         float(np.sqrt(np.dot(w, residual ** 2) / w.sum())),
-        float(np.max(np.abs(residual))),
+        float(np.max(np.abs(residual[w > 0.0]))),
         constraint_error,
         data_rank,
         free,
@@ -340,7 +340,14 @@ def FitRESPCharges(
     tolerance=1e-8,
     rcond=1e-12,
 ):
-    """Single-stage hyperbolic RESP fit, not the full two-stage Amber protocol."""
+    """Single-stage hyperbolic RESP fit, not the full two-stage Amber protocol.
+
+    Minimizes ``0.5 * sum(w_k * ((Aq)_k - V_k)^2) + sum(a_i * (sqrt(q_i^2 + b^2) - b))``.
+    Note: because of the leading ``0.5`` on the ESP sum of squares, a given
+    ``restraintStrength`` is 2x stronger relative to the ESP residual than in
+    Bayly/Amber's ``chi^2_esp + chi^2_rstr`` formulation without ``0.5``
+    (pass ``restraintStrength=0.00025`` to match Amber stage-1 ``a=0.0005``).
+    """
     _real(restraintStrength, 'restraintStrength', True)
     return _fit(
         result,

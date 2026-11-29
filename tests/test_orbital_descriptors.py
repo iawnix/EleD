@@ -195,6 +195,31 @@ def test_orbital_weighted_fukui_missing_homo_or_lumo(occupations, expected_reaso
             assert row["missing"][key] == expected_reason
 
 
+def test_orbital_weighted_fukui_open_shell_doublet_shares_somo_and_quality_flag():
+    """Open-shell doublet includes the half-occupied SOMO in both donor and acceptor manifolds."""
+    from eled import AssessDescriptorQuality
+
+    _, base, _, _, _ = _nonorthogonal_diatomic_result(
+        energies=(-12.0, -6.0, 2.0, 5.0),
+        occupations=(2.0, 1.0, 0.0, 0.0),
+    )
+    meta = dict(base.metadata)
+    meta["uhf"] = 1
+    doublet = replace(base, numElectrons=3, numUnpairedElectrons=1, metadata=meta)
+    # With tiny deltaEV, both f_w_minus and f_w_plus concentrate on the SOMO (MO 1: 0.90, 0.10).
+    out = CalcOrbitalWeightedFukui(doublet, deltaEV=0.05, scheme="lowdin")
+    assert out["analysis_settings"]["open_shell_somo_shared"] is True
+    assert out["mu_orb_ev"] == pytest.approx(-6.0)
+    assert out["atoms"][0]["f_w_minus"] == pytest.approx(0.90, abs=1e-6)
+    assert out["atoms"][0]["f_w_plus"] == pytest.approx(0.90, abs=1e-6)
+    assert out["atoms"][0]["dual_w"] == pytest.approx(0.0, abs=1e-6)
+
+    # Upward SOMO smearing (occ=1.2 instead of aufbau 1.0) must trigger fractional_frontier_occupation.
+    smeared = replace(doublet, orbitalOccupancies=(1.8, 1.2, 0.0, 0.0))
+    qual = AssessDescriptorQuality(smeared)
+    assert any(f["code"] == "fractional_frontier_occupation" for f in qual["flags"])
+
+
 def test_atomic_orbital_energies_analytical_and_edge_cases():
     _, res, _, _, _ = _nonorthogonal_diatomic_result()
     out = CalcAtomicOrbitalEnergies(res, scheme="lowdin", windowEV=2.0)

@@ -6,6 +6,7 @@ Functions analyze the supplied conformer and return owned JSON-compatible data.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import math
 from numbers import Integral, Real
 
 import numpy as np
@@ -216,7 +217,15 @@ def CalcSterimol(
     lCorrectionAngstrom=0.4,
     angularSamples=7200,
 ):
-    """Sterimol L/B1/B5 from atom spheres around directed attachment axis."""
+    """Sterimol L/B1/B5 from atom spheres around directed attachment axis.
+
+    Note: ``lCorrectionAngstrom`` defaults to ``0.4`` Angstrom following
+    Verloop's classic dummy-H -> C-R bond-length correction (and ``morfeus``).
+    When ``axis[0]`` is already a real heavy anchor atom in the molecule, pass
+    ``lCorrectionAngstrom=0.0`` if you want the uncorrected geometric extent
+    from ``axis[0]`` to the furthest sphere surface. Radii default to RDKit
+    van der Waals radii (``GetRvdw``).
+    """
     coordinates, metadata = _geometry(mol, confId)
     selected = _indices(atomIndices, mol.GetNumAtoms(), 'atomIndices')
     directed = _indices(axis, mol.GetNumAtoms(), 'axis')
@@ -291,9 +300,18 @@ def CalcBuriedVolume(
 
     When ``zAxisAtom`` is provided (atom index defining the +z axis from
     ``center`` toward ``zAxisAtom``; optional ``xzPlaneAtom`` fixes the +x
-    half-plane), also computes SambVca-style four-quadrant buried volumes
-    (``vbur_q1_percent`` .. ``vbur_q4_percent`` in the xy plane perpendicular
-    to z) and hemisphere breakdown (``vbur_z_pos_percent``, ``vbur_z_neg_percent``).
+    half-plane), the quadrature grid is aligned directly to that local
+    molecular frame and also computes SambVca-style four-quadrant buried
+    volumes (``vbur_q1_percent`` .. ``vbur_q4_percent`` in the xy plane
+    perpendicular to z) and hemisphere breakdown (``vbur_z_pos_percent``,
+    ``vbur_z_neg_percent``). When ``xzPlaneAtom`` is omitted, ``+x`` is chosen
+    intrinsically from the selected atom furthest from the z-axis (making the
+    quadrants rigid-motion invariant for non-collinear ligands).
+
+    Convention note: defaults use RDKit ``GetRvdw`` with ``radiusScale=1.0``
+    and ``+z`` pointing from ``center`` toward ``zAxisAtom`` (unlike SambVca
+    2.1, which defaults to Bondi radii scaled by ``1.17`` with the donor along
+    ``-z``).
     """
     coordinates, metadata = _geometry(mol, confId)
     selected = _indices(atomIndices, mol.GetNumAtoms(), 'atomIndices')
@@ -331,9 +349,20 @@ def CalcBuriedVolume(
                 raise ValueError('xzPlaneAtom must not be collinear with center-zAxisAtom')
             x_hat = x_vec / x_norm
         else:
-            basis = np.eye(3)[int(np.argmin(np.abs(z_hat)))]
-            x_vec = basis - float(np.dot(basis, z_hat)) * z_hat
-            x_hat = x_vec / float(np.linalg.norm(x_vec))
+            # Choose an intrinsic, rigid-motion-invariant +x axis from the selected atom
+            # furthest from the z-axis (tie-broken by atom index); fall back to lab axis
+            # only if all selected atoms are collinear with z_hat (axially symmetric).
+            rel_sel = coordinates[selected] - coordinates[central]
+            perp = rel_sel - (rel_sel @ z_hat)[:, None] * z_hat[None, :]
+            perp_norms = np.linalg.norm(perp, axis=1)
+            max_perp = float(np.max(perp_norms)) if len(perp_norms) else 0.0
+            if max_perp > 1e-10:
+                best_pos = int(np.flatnonzero(perp_norms >= max_perp - 1e-12)[0])
+                x_hat = perp[best_pos] / float(perp_norms[best_pos])
+            else:
+                basis = np.eye(3)[int(np.argmin(np.abs(z_hat)))]
+                x_vec = basis - float(np.dot(basis, z_hat)) * z_hat
+                x_hat = x_vec / float(np.linalg.norm(x_vec))
         y_hat = np.cross(z_hat, x_hat)
         frame_axes = np.vstack((x_hat, y_hat, z_hat))  # rows: x_hat, y_hat, z_hat
     elif xzPlaneAtom is not None:
@@ -344,6 +373,11 @@ def CalcBuriedVolume(
     y, z = np.meshgrid(grid, grid, indexing='ij')
     yz = np.column_stack((y.ravel(), z.ravel()))
     centers = coordinates[selected] - coordinates[central]
+    # When a molecular frame is defined, generate the Cartesian grid directly in that
+    # local frame so total %Vbur and all four quadrants are strictly rotation-invariant
+    # and the four quadrants partition the grid with identical point counts.
+    if frame_axes is not None:
+        centers = centers @ frame_axes.T
     active = np.linalg.norm(centers, axis=1) < radius + radii[selected]
     centers, atom_radii = centers[active], radii[selected][active]
     total, occupied = 0, 0
@@ -360,8 +394,7 @@ def CalcBuriedVolume(
         total += len(points)
         occupied += int(inside.sum())
         if frame_axes is not None and len(points):
-            local = points @ frame_axes.T
-            lx, ly, lz = local[:, 0], local[:, 1], local[:, 2]
+            lx, ly, lz = points[:, 0], points[:, 1], points[:, 2]
             occ_f = inside.astype(float)
             # Boundary points exactly on a coordinate plane split 0.5/0.5 so
             # odd and even grids keep exact quadrant/hemisphere symmetry.
@@ -387,22 +420,31 @@ def CalcBuriedVolume(
         grid_points=total,
         occupied_grid_points=occupied,
         quadrature='centered_cartesian_midpoint',
+        grid_frame='local_molecular_frame' if frame_axes is not None else 'lab_frame',
     )
     selection = dict(atom_indices=selected.tolist(), center=central)
     values = dict(vbur_percent=100.0 * occupied / total)
     units = dict(vbur_percent='percent')
+    missing = {}
     if frame_axes is not None:
         selection['z_axis_atom'] = z_idx
         if xz_idx is not None:
             selection['xz_plane_atom'] = xz_idx
         for qi in range(4):
             key = f'vbur_q{qi + 1}_percent'
-            values[key] = float(100.0 * q_occ[qi] / q_tot[qi]) if q_tot[qi] > 0 else None
+            if q_tot[qi] > 0:
+                values[key] = float(100.0 * q_occ[qi] / q_tot[qi])
+            else:
+                values[key] = None
+                missing[key] = 'no_quadrant_grid_points'
             units[key] = 'percent'
-        values['vbur_z_pos_percent'] = float(100.0 * z_occ[0] / z_tot[0]) if z_tot[0] > 0 else None
-        values['vbur_z_neg_percent'] = float(100.0 * z_occ[1] / z_tot[1]) if z_tot[1] > 0 else None
-        units['vbur_z_pos_percent'] = 'percent'
-        units['vbur_z_neg_percent'] = 'percent'
+        for k_idx, key in ((0, 'vbur_z_pos_percent'), (1, 'vbur_z_neg_percent')):
+            if z_tot[k_idx] > 0:
+                values[key] = float(100.0 * z_occ[k_idx] / z_tot[k_idx])
+            else:
+                values[key] = None
+                missing[key] = 'no_hemisphere_grid_points'
+            units[key] = 'percent'
     return _report(
         'buried_volume',
         metadata,
@@ -410,6 +452,7 @@ def CalcBuriedVolume(
         settings,
         values,
         units,
+        missing,
     )
 
 
@@ -560,7 +603,9 @@ def CalcRingPuckering(mol, ringAtomIndices, *, confId=-1):
         c = float(np.sqrt(2 / n) * (z @ np.cos(mode * angle)))
         s = float(-np.sqrt(2 / n) * (z @ np.sin(mode * angle)))
         q = float(np.hypot(c, s))
-        phase = float(np.degrees(np.arctan2(s, c)) % 360) if q > 1e-10 else None
+        phase = float(np.degrees(np.arctan2(s, c)) % 360.0) if q > 1e-10 else None
+        if phase is not None and phase >= 360.0:
+            phase = 0.0
         modes.append(dict(mode=mode, q_a=q, phi_deg=phase))
         if phase is None:
             missing[f'mode_{mode}_phi_deg'] = 'zero_mode_amplitude'
@@ -722,7 +767,7 @@ def _solve_exact_min_cone(dirs: np.ndarray, alphas: np.ndarray):
             best_axis = cand_axis
             best_support = (int(active_idx[i]),)
 
-    # 2-cap candidates
+    # 2-cap candidates (including exact antipodal pairs gij == pi)
     pair_theta = np.zeros((m, m), dtype=float)
     for i in range(m):
         for j in range(i + 1, m):
@@ -731,13 +776,30 @@ def _solve_exact_min_cone(dirs: np.ndarray, alphas: np.ndarray):
             pair_theta[i, j] = pair_theta[j, i] = th
             if th >= best_theta + tol:
                 continue
-            sin_g = np.sin(gij)
-            if sin_g <= 1e-12:
-                continue
             phi_i = th - a[i]
             if phi_i < -tol or phi_i > gij + tol:
                 continue
-            cand_axis = (np.sin(gij - phi_i) * v[i] + np.sin(phi_i) * v[j]) / sin_g
+            sin_g = float(np.sin(gij))
+            if sin_g <= 1e-12:
+                if gij <= np.pi - 1e-12:
+                    continue
+                # Antipodal pair (v[j] == -v[i]): any axis on the latitude circle
+                # cos(phi_i)*v[i] + sin(phi_i)*e_perp is tangent to both caps.
+                e_perp = None
+                if m > 2:
+                    other = [k for k in range(m) if k != i and k != j]
+                    mean_other = np.mean(v[other], axis=0)
+                    proj = mean_other - float(np.dot(mean_other, v[i])) * v[i]
+                    pnorm = float(np.linalg.norm(proj))
+                    if pnorm > 1e-12:
+                        e_perp = proj / pnorm
+                if e_perp is None:
+                    basis = np.eye(3)[int(np.argmin(np.abs(v[i])))]
+                    proj = basis - float(np.dot(basis, v[i])) * v[i]
+                    e_perp = proj / float(np.linalg.norm(proj))
+                cand_axis = np.cos(phi_i) * v[i] + np.sin(phi_i) * e_perp
+            else:
+                cand_axis = (np.sin(gij - phi_i) * v[i] + np.sin(phi_i) * v[j]) / sin_g
             cand_norm = float(np.linalg.norm(cand_axis))
             if cand_norm <= 1e-12:
                 continue
@@ -748,7 +810,8 @@ def _solve_exact_min_cone(dirs: np.ndarray, alphas: np.ndarray):
                 best_axis = cand_axis
                 best_support = (int(active_idx[i]), int(active_idx[j]))
 
-    # 3-cap candidates (batched 3x3 linear solve for speed and exactness)
+    # 3-cap candidates (batched 3x3 linear solve for non-coplanar triples plus
+    # exact rank-2 solver for coplanar triples such as planar ML3 / ML4).
     if m >= 3:
         triples = []
         for i in range(m):
@@ -769,6 +832,73 @@ def _solve_exact_min_cone(dirs: np.ndarray, alphas: np.ndarray):
                 V = v[sub]  # (B, 3, 3)
                 dets = np.linalg.det(V)
                 good = np.abs(dets) > 1e-11
+                coplanar_idx = np.flatnonzero(~good)
+                for c_pos in coplanar_idx:
+                    i0, j0, k0 = sub[c_pos]
+                    vs = V[c_pos]  # (3, 3)
+                    as_ = a[[i0, j0, k0]]
+                    # Find plane normal from largest pairwise cross product.
+                    crosses = (
+                        np.cross(vs[0], vs[1]),
+                        np.cross(vs[1], vs[2]),
+                        np.cross(vs[2], vs[0]),
+                    )
+                    cnorms = [float(np.linalg.norm(cr)) for cr in crosses]
+                    best_cr_i = int(np.argmax(cnorms))
+                    if cnorms[best_cr_i] <= 1e-12:
+                        continue  # All three vectors collinear/antipodal; handled by 1/2-cap.
+                    n_hat = crosses[best_cr_i] / cnorms[best_cr_i]
+                    e1 = vs[0]
+                    e2 = np.cross(n_hat, e1)
+                    e2 /= float(np.linalg.norm(e2))
+                    # 2D coordinates in the plane (c_r, s_r)
+                    M = np.column_stack((vs @ e1, vs @ e2))  # (3, 2)
+                    # Null vector w of M^T: w^T M = 0
+                    w_vec = np.array([
+                        M[1, 0] * M[2, 1] - M[1, 1] * M[2, 0],
+                        M[2, 0] * M[0, 1] - M[2, 1] * M[0, 0],
+                        M[0, 0] * M[1, 1] - M[0, 1] * M[1, 0],
+                    ], dtype=float)
+                    if float(np.linalg.norm(w_vec)) <= 1e-12:
+                        continue
+                    u_c = float(np.dot(w_vec, np.cos(as_)))
+                    w_s = float(np.dot(w_vec, np.sin(as_)))
+                    theta_cands = []
+                    if math.hypot(u_c, w_s) > 1e-14:
+                        th_c = float(math.atan2(-u_c, w_s) % math.pi)
+                        if th_c <= 1e-12:
+                            th_c = math.pi
+                        theta_cands.append(th_c)
+                    else:
+                        # Happens when two caps are antipodal with equal alpha (e.g. trans pair
+                        # plus a third in-plane cap): cos(theta - alpha_p) = 0 -> theta = pi/2 + alpha_p.
+                        for p_r, q_r in ((0, 1), (1, 2), (2, 0)):
+                            if float(np.dot(vs[p_r], vs[q_r])) < -1.0 + 1e-10 and abs(as_[p_r] - as_[q_r]) <= 1e-10:
+                                theta_cands.append(0.5 * math.pi + float(as_[p_r]))
+                                break
+                    max_a_tri = float(np.max(as_))
+                    for th in theta_cands:
+                        if th < max_a_tri - 1e-9 or th >= best_theta + 1e-7:
+                            continue
+                        rhs_c = np.cos(th - as_)
+                        xy, _, _, _ = np.linalg.lstsq(M, rhs_c, rcond=None)
+                        if float(np.max(np.abs(M @ xy - rhs_c))) > 1e-6:
+                            continue
+                        r2_xy = float(xy[0] * xy[0] + xy[1] * xy[1])
+                        if r2_xy > 1.0 + 1e-7:
+                            continue
+                        z_mag = math.sqrt(max(0.0, 1.0 - r2_xy))
+                        for z_sgn in (1.0, -1.0):
+                            cand_axis = xy[0] * e1 + xy[1] * e2 + (z_sgn * z_mag) * n_hat
+                            cn = float(np.linalg.norm(cand_axis))
+                            if cn <= 1e-12:
+                                continue
+                            cand_axis /= cn
+                            max_reach = _enclosing_half_angle(cand_axis)
+                            if max_reach <= th + 1e-6 and max_reach < best_theta - 1e-12:
+                                best_theta = max_reach
+                                best_axis = cand_axis
+                                best_support = (int(active_idx[i0]), int(active_idx[j0]), int(active_idx[k0]))
                 if not np.any(good):
                     continue
                 sub = sub[good]

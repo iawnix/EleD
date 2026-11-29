@@ -81,7 +81,9 @@ selection and the attached atom inside it. Positions are measured relative to
 the base. Each selected atom is a sphere with its specified radius.
 
 - `L = max(axial_position + radius) + lCorrectionAngstrom`, default correction
-  0.4 Angstrom.
+  0.4 Angstrom (following Verloop's dummy-H to C–R anchor convention / `morfeus`;
+  pass `lCorrectionAngstrom=0.0` for uncorrected geometric extent from a real
+  heavy anchor atom).
 - `B1 = min_direction max_atom(transverse_position · direction + radius)`.
 - `B5 = max_atom(distance_to_axis + radius)`.
 
@@ -104,7 +106,7 @@ spacing and occupied/total point counts are recorded. The percentage is
 `100 * occupied_grid_points / grid_points`. Overlaps count once. Rotation
 invariance is approximate at finite resolution. Repeat with smaller spacing to
 assess numerical sensitivity. The implementation supports 4–256 cells per
-sphere diameter and processes one grid plane at a time. Radius scaling and hydrogen treatment are explicit, including for comparisons to ligand %Vbur literature. When `zAxisAtom` (and optional `xzPlaneAtom`) is provided, `CalcBuriedVolume` also resolves SambVca-style four quadrants (`vbur_q1_percent`..`vbur_q4_percent`) in the xy plane perpendicular to `center -> zAxisAtom` and the two hemispheres (`vbur_z_pos_percent`, `vbur_z_neg_percent`).
+sphere diameter and processes one grid plane at a time. Radius scaling and hydrogen treatment are explicit, including for comparisons to ligand %Vbur literature (note: EleD defaults to RDKit `GetRvdw` with `radiusScale=1.0` and `+z` toward `zAxisAtom`, whereas SambVca 2.1 defaults to Bondi radii scaled by `1.17` with the donor along `-z`). When `zAxisAtom` (and optional `xzPlaneAtom`) is provided, the quadrature grid is built directly in that local molecular frame (with an intrinsic `+x` chosen from the selected atom furthest from the z-axis when `xzPlaneAtom` is omitted), making total `%Vbur`, SambVca-style four quadrants (`vbur_q1_percent`..`vbur_q4_percent`), and hemispheres (`vbur_z_pos_percent`, `vbur_z_neg_percent`) strictly rigid-motion invariant with exact quadrant-average equality.
 
 ## Pyramidalization and cone angle
 

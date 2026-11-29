@@ -72,7 +72,7 @@ many = RunLocalGeometryBatch([mol], selections,
 轴由 base 指向 attached，两原子必须成键。集合必须包含 attached 并排除 base。
 每个被选原子是一个给定半径的球，相对位置以 base 为原点。
 
-- `L=max(轴向位置+半径)+lCorrectionAngstrom`，默认修正 0.4 Å。
+- `L=max(轴向位置+半径)+lCorrectionAngstrom`，默认修正 0.4 Å（沿用 Verloop 虚拟 H 锚点到 C–R 键的修正约定；当锚点已是实际重原子且需要未修正几何长度时，可传入 `lCorrectionAngstrom=0.0`）。
 - `B1=min_方向 max_原子(横向位置·方向+半径)`。
 - `B5=max_原子(到轴的距离+半径)`。
 
@@ -90,7 +90,7 @@ B1 默认沿横截面整圆均匀采样 `angularSamples=7200` 个方向，离散
 球直径分成整数个网格单元，记录有效间距、球内点数和占据点数，百分数为
 `100*占据点数/球内点数`，重叠部分只计一次。有限网格下旋转不变性有数值误差，
 可减小间距检查结果敏感性。支持直径方向 4–256 个单元，按平面处理控制内存。
-与配体 %Vbur 文献比较时还需要匹配半径缩放及氢处理。传入 `zAxisAtom`（及可选 `xzPlaneAtom`）时，`CalcBuriedVolume` 同时输出以 `center -> zAxisAtom` 为 +z 轴的 SambVca 四象限埋藏体积（`vbur_q1_percent`..`vbur_q4_percent`）和正负半球占比（`vbur_z_pos_percent`、`vbur_z_neg_percent`）。
+与配体 %Vbur 文献比较时还需要匹配半径缩放及氢处理（EleD 默认采用 RDKit `GetRvdw`、`radiusScale=1.0` 且 `+z` 指向 `zAxisAtom`；SambVca 2.1 默认采用 Bondi 半径 × `1.17` 且配位原子沿 `-z`）。传入 `zAxisAtom`（及可选 `xzPlaneAtom`）时，网格直接构建在该局部坐标系中（未传 `xzPlaneAtom` 时自动取离 z 轴最远的所选原子确定内禀 `+x` 方向），确保总 `%Vbur`、四象限埋藏体积（`vbur_q1_percent`..`vbur_q4_percent`）与正负半球占比（`vbur_z_pos_percent`、`vbur_z_neg_percent`）严格满足刚体旋转不变性且四象限均值精确等于总 `%Vbur`。
 
 ## 锥体化与配体锥角
 

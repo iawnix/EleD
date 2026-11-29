@@ -144,13 +144,23 @@ def AssessDescriptorQuality(
         flag('fractional_occupations', 'warning', 'Orbital occupations differ from integer values.')
     homo_occ = float(occ[occupied[-1]]) if len(occupied) else None
     lumo_occ = float(occ[virtual[0]]) if len(virtual) else None
+    uhf_count = result.numUnpairedElectrons
+    if uhf_count is None:
+        uhf_count = result.metadata.get('uhf')
+    expected_homo_occ = (
+        1.0
+        if (uhf_count is not None and int(uhf_count) > 0)
+        else (float(np.round(homo_occ)) if homo_occ is not None else None)
+    )
     if (lumo_occ is not None and lumo_occ > fractionalTolerance) or (
-        homo_occ is not None and homo_occ < np.round(homo_occ) - fractionalTolerance
+        homo_occ is not None
+        and expected_homo_occ is not None
+        and abs(homo_occ - expected_homo_occ) > fractionalTolerance
     ):
         flag(
             'fractional_frontier_occupation',
             'warning',
-            'Fermi smearing moves electrons between the aufbau HOMO and LUMO.',
+            'Fermi smearing moves electrons across the aufbau frontier.',
         )
     if not len(occupied) or not len(virtual):
         flag('frontier_unavailable', 'warning', 'No occupied or no virtual orbital in the aufbau reference.')

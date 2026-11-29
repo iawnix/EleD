@@ -98,8 +98,26 @@ def CalcOrbitalWeightedFukui(
     atom_pop = np.asarray(pop["atom_pop"], dtype=float)
     natoms = atom_pop.shape[0]
 
-    homo_ev = float(energies[occupied[-1]]) if len(occupied) else None
-    lumo_ev = float(energies[virtual[0]]) if len(virtual) else None
+    uhf = result.numUnpairedElectrons
+    if uhf is None:
+        uhf = result.metadata.get("uhf")
+    uhf_int = int(uhf) if uhf is not None else 0
+    order = np.arange(len(energies))
+    n_alpha = len(occupied)
+    if uhf_int > 0:
+        # In restricted open-shell xTB (shared spatial MOs), electron removal
+        # draws from the alpha-occupied manifold (ending at the SOMO) while
+        # electron attachment populates the beta-virtual manifold (starting at
+        # the lowest half-occupied SOMO).
+        n_beta = max(0, n_alpha - uhf_int)
+        donor_idx = order[:n_alpha]
+        acceptor_idx = order[n_beta:]
+    else:
+        donor_idx = occupied
+        acceptor_idx = virtual
+
+    homo_ev = float(energies[donor_idx[-1]]) if len(donor_idx) else None
+    lumo_ev = float(energies[acceptor_idx[0]]) if len(acceptor_idx) else None
 
     missing: dict[str, str] = {}
     if homo_ev is None or lumo_ev is None:
@@ -130,10 +148,10 @@ def CalcOrbitalWeightedFukui(
         sum_errors = None
     else:
         mu_ev = 0.5 * (homo_ev + lumo_ev)
-        w_minus = _normalized_gaussian_weights(energies, occupied, mu_ev, delta)
-        w_plus = _normalized_gaussian_weights(energies, virtual, mu_ev, delta)
-        f_minus = atom_pop[:, occupied] @ w_minus
-        f_plus = atom_pop[:, virtual] @ w_plus
+        w_minus = _normalized_gaussian_weights(energies, donor_idx, mu_ev, delta)
+        w_plus = _normalized_gaussian_weights(energies, acceptor_idx, mu_ev, delta)
+        f_minus = atom_pop[:, donor_idx] @ w_minus
+        f_plus = atom_pop[:, acceptor_idx] @ w_plus
         f_radical = 0.5 * (f_plus + f_minus)
         dual = f_plus - f_minus
         sum_errors = {
@@ -162,8 +180,8 @@ def CalcOrbitalWeightedFukui(
         "delta_ev": delta,
         "scheme": scheme,
         "frontier_definition": "aufbau electron count",
-        "n_occupied": int(len(occupied)),
-        "n_virtual": int(len(virtual)),
+        "n_occupied": int(len(donor_idx)),
+        "n_virtual": int(len(acceptor_idx)),
         "sum_errors": sum_errors,
         "orthonormality_error": float(pop["orthonormality_error"]),
         "analysis_settings": {
@@ -172,8 +190,9 @@ def CalcOrbitalWeightedFukui(
             "delta_ev": delta,
             "scheme": scheme,
             "frontier_definition": "aufbau electron count",
-            "mu_definition": "(eps_HOMO + eps_LUMO) / 2",
-            "weight_definition": "exp(-((mu - eps_i) / delta_ev)^2), normalized over occupied/virtual subspaces",
+            "open_shell_somo_shared": bool(uhf_int > 0),
+            "mu_definition": "(eps_HOMO_alpha + eps_LUMO_beta) / 2 (equals (eps_HOMO + eps_LUMO) / 2 for closed shells and eps_SOMO for doublets)",
+            "weight_definition": "exp(-((mu - eps_i) / delta_ev)^2), normalized over donor (alpha-occupied) and acceptor (beta-virtual) subspaces",
             "f_w_radical_definition": "(f_w_plus + f_w_minus) / 2",
             "dual_w_definition": "f_w_plus - f_w_minus",
         },

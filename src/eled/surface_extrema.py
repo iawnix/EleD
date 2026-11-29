@@ -10,9 +10,9 @@ chemically directed vectors:
   monovalent F/Cl/Br/I/At, or user-specified ``sigmaHoleBonds``).
 - **Hydrogen-bond donors (HBD)**: along every polar ``X-H`` bond axis
   (``X in {N, O, F, S, Cl}``), yielding ``v_hbd_au`` / ``v_hbd_kcalmol`` and
-  ``alie_hbd_ev`` at the exact ``0.001 a.u.`` isosurface.
+  ``alie_ev`` at the exact ``0.001 a.u.`` isosurface.
 - **Hydrogen-bond acceptors (HBA)**: minimum ESP (``v_hba_min_au`` /
-  ``v_hba_min_kcalmol``) and minimum ALIE (``alie_hba_min_ev``) on each exposed
+  ``v_hba_min_kcalmol``) and minimum ALIE (``alie_min_ev``) on each exposed
   heteroatom acceptor's (``N, O, F, S, P, Cl``) Voronoi ``0.001 a.u.`` surface.
 - **Pi-holes**: along both ``+n`` and ``-n`` normal vectors from the centroid
   of every planar aromatic ring (or user-supplied ``rings``) to the exact
@@ -214,6 +214,29 @@ def CalcDirectedSurfaceDescriptors(
             if plane is not None:
                 pi_specs.append((idxs, plane[0], plane[1]))
 
+    def _ray_voronoi_limit(
+        origin: np.ndarray,
+        direction: np.ndarray,
+        exclude: set[int],
+    ) -> float:
+        """Exact Euclidean Voronoi cell wall distance along a directed ray.
+
+        Clips the ray at the bisector plane with any non-excluded atom lying
+        ahead of ``origin`` so bisection cannot jump through a sterically
+        obstructing group onto the far side of another atom.
+        """
+        t_min = float(np.inf)
+        for j in range(natoms):
+            if j in exclude:
+                continue
+            diff = coords[j] - origin
+            proj = float(np.dot(diff, direction))
+            if proj > 1e-12:
+                t_wall = float(np.dot(diff, diff)) / (2.0 * proj)
+                if t_wall < t_min:
+                    t_min = t_wall
+        return t_min
+
     # Build unified ray batch: (origin, unit_dir, t_lo_init, t_hi_limit, r_vdw_hint).
     ray_origins: list[np.ndarray] = []
     ray_dirs: list[np.ndarray] = []
@@ -231,7 +254,7 @@ def CalcDirectedSurfaceDescriptors(
         for k in range(len(dirs)):
             ray_origins.append(coords[x_i])
             ray_dirs.append(dirs[k])
-            ray_tcell.append(np.inf)
+            ray_tcell.append(_ray_voronoi_limit(coords[x_i], dirs[k], {x_i}))
             ray_r_hint.append(float(radii[x_i]))
             ray_tags.append(('sigma', s_idx, float(angles[k])))
 
@@ -243,7 +266,7 @@ def CalcDirectedSurfaceDescriptors(
         axis = vec / norm
         ray_origins.append(coords[h_atom])
         ray_dirs.append(axis)
-        ray_tcell.append(np.inf)
+        ray_tcell.append(_ray_voronoi_limit(coords[h_atom], axis, {h_atom}))
         ray_r_hint.append(float(radii[h_atom]))
         ray_tags.append(('hbd', h_idx, 0.0))
 
@@ -261,11 +284,13 @@ def CalcDirectedSurfaceDescriptors(
                 ray_r_hint.append(float(radii[atom_idx]))
                 ray_tags.append(('hba', a_pos, atom_idx))
 
-    for p_idx, (_, centroid, normal) in enumerate(pi_specs):
+    for p_idx, (ring_idxs, centroid, normal) in enumerate(pi_specs):
+        ring_set = set(ring_idxs)
         for sgn, face in ((1.0, 'plus'), (-1.0, 'minus')):
+            d_vec = sgn * normal
             ray_origins.append(centroid)
-            ray_dirs.append(sgn * normal)
-            ray_tcell.append(np.inf)
+            ray_dirs.append(d_vec)
+            ray_tcell.append(_ray_voronoi_limit(centroid, d_vec, ring_set))
             ray_r_hint.append(2.0)
             ray_tags.append(('pi', p_idx, face))
 
@@ -427,6 +452,12 @@ def CalcDirectedSurfaceDescriptors(
         if includeKcalMol:
             row['v_sigma_axis_kcalmol'] = _scale_opt(row['v_sigma_axis_au'], HARTREE_TO_KCAL_MOL)
             row['v_sigma_max_kcalmol'] = _scale_opt(row['v_sigma_max_au'], HARTREE_TO_KCAL_MOL)
+            if 'v_sigma_axis_au' in row_missing:
+                row_missing['v_sigma_axis_kcalmol'] = row_missing['v_sigma_axis_au']
+            if 'v_sigma_max_au' in row_missing:
+                row_missing['v_sigma_max_kcalmol'] = row_missing['v_sigma_max_au']
+        if not entries:
+            row_missing['alie_ev'] = 'isosurface_ray_buried_or_unbracketed'
         row['missing'] = row_missing
         sigma_rows.append(row)
 
@@ -437,6 +468,7 @@ def CalcDirectedSurfaceDescriptors(
         row_missing = {}
         if r_i is None or r_i not in ray_to_slot:
             row_missing['v_hbd_au'] = 'isosurface_ray_buried_or_unbracketed'
+            row_missing['alie_ev'] = 'isosurface_ray_buried_or_unbracketed'
             row = {
                 'donor_atom_index': d_i,
                 'hydrogen_atom_index': h_atom,
@@ -449,7 +481,7 @@ def CalcDirectedSurfaceDescriptors(
         else:
             sl = ray_to_slot[r_i]
             d_val = float(surf_out['density'][sl])
-            alie_v = float(surf_out['alie'][sl]) if d_val > cutoff else None
+            alie_v = float(surf_out['alie'][sl]) if d_val > max(cutoff, 1e-30) else None
             if alie_v is None:
                 row_missing['alie_ev'] = 'density_below_cutoff'
             row = {
@@ -463,6 +495,8 @@ def CalcDirectedSurfaceDescriptors(
             }
         if includeKcalMol:
             row['v_hbd_kcalmol'] = _scale_opt(row['v_hbd_au'], HARTREE_TO_KCAL_MOL)
+            if 'v_hbd_au' in row_missing:
+                row_missing['v_hbd_kcalmol'] = row_missing['v_hbd_au']
         row['missing'] = row_missing
         hbd_rows.append(row)
 
@@ -487,7 +521,7 @@ def CalcDirectedSurfaceDescriptors(
             best_sl = slots[best_local]
             d_a = surf_out['density'][slots]
             alie_a = surf_out['alie'][slots]
-            valid_a = d_a > cutoff
+            valid_a = d_a > max(cutoff, 1e-30)
             alie_min = float(np.min(alie_a[valid_a])) if np.any(valid_a) else None
             if alie_min is None:
                 row_missing['alie_min_ev'] = 'density_below_cutoff'
@@ -500,6 +534,8 @@ def CalcDirectedSurfaceDescriptors(
             }
         if includeKcalMol:
             row['v_hba_min_kcalmol'] = _scale_opt(row['v_hba_min_au'], HARTREE_TO_KCAL_MOL)
+            if 'v_hba_min_au' in row_missing:
+                row_missing['v_hba_min_kcalmol'] = row_missing['v_hba_min_au']
         row['missing'] = row_missing
         hba_rows.append(row)
 
@@ -514,14 +550,14 @@ def CalcDirectedSurfaceDescriptors(
         present = [v for v in (v_p, v_m) if v is not None]
         row_missing = {}
         if v_p is None:
-            row_missing['v_pi_plus_au'] = 'isosurface_ray_unbracketed'
+            row_missing['v_pi_plus_au'] = 'isosurface_ray_buried_or_unbracketed'
         if v_m is None:
-            row_missing['v_pi_minus_au'] = 'isosurface_ray_unbracketed'
+            row_missing['v_pi_minus_au'] = 'isosurface_ray_buried_or_unbracketed'
         v_max = max(present) if present else None
         v_min = min(present) if present else None
         if v_max is None:
-            row_missing['v_pi_max_au'] = 'isosurface_ray_unbracketed'
-            row_missing['v_pi_min_au'] = 'isosurface_ray_unbracketed'
+            row_missing['v_pi_max_au'] = 'isosurface_ray_buried_or_unbracketed'
+            row_missing['v_pi_min_au'] = 'isosurface_ray_buried_or_unbracketed'
         row = {
             'ring_index': p_idx,
             'atom_indices': idxs,
@@ -535,6 +571,14 @@ def CalcDirectedSurfaceDescriptors(
             row['v_pi_minus_kcalmol'] = _scale_opt(v_m, HARTREE_TO_KCAL_MOL)
             row['v_pi_max_kcalmol'] = _scale_opt(v_max, HARTREE_TO_KCAL_MOL)
             row['v_pi_min_kcalmol'] = _scale_opt(v_min, HARTREE_TO_KCAL_MOL)
+            for au_k, kc_k in (
+                ('v_pi_plus_au', 'v_pi_plus_kcalmol'),
+                ('v_pi_minus_au', 'v_pi_minus_kcalmol'),
+                ('v_pi_max_au', 'v_pi_max_kcalmol'),
+                ('v_pi_min_au', 'v_pi_min_kcalmol'),
+            ):
+                if au_k in row_missing:
+                    row_missing[kc_k] = row_missing[au_k]
         row['missing'] = row_missing
         pi_rows.append(row)
 
@@ -551,13 +595,37 @@ def CalcDirectedSurfaceDescriptors(
     v_pi_max = max(pi_vals) if pi_vals else None
 
     if v_sigma_max is None:
-        missing['v_sigma_max_au'] = 'not_requested' if not includeSigmaHoles else 'no_sigma_hole_sites'
+        missing['v_sigma_max_au'] = (
+            'not_requested'
+            if not includeSigmaHoles
+            else 'all_sigma_hole_sites_buried_or_unbracketed'
+            if sigma_rows
+            else 'no_sigma_hole_sites'
+        )
     if v_hbd_max is None:
-        missing['v_hbd_max_au'] = 'not_requested' if not includeHydrogenBonds else 'no_hbd_sites'
+        missing['v_hbd_max_au'] = (
+            'not_requested'
+            if not includeHydrogenBonds
+            else 'all_hbd_sites_buried_or_unbracketed'
+            if hbd_rows
+            else 'no_hbd_sites'
+        )
     if v_hba_min is None:
-        missing['v_hba_min_au'] = 'not_requested' if not includeHydrogenBonds else 'no_hba_sites'
+        missing['v_hba_min_au'] = (
+            'not_requested'
+            if not includeHydrogenBonds
+            else 'all_hba_sites_buried_or_unbracketed'
+            if hba_rows
+            else 'no_hba_sites'
+        )
     if v_pi_max is None:
-        missing['v_pi_max_au'] = 'not_requested' if not includePiHoles else 'no_pi_hole_rings'
+        missing['v_pi_max_au'] = (
+            'not_requested'
+            if not includePiHoles
+            else 'all_pi_hole_rings_buried_or_unbracketed'
+            if pi_rows
+            else 'no_pi_hole_rings'
+        )
 
     payload: dict[str, Any] = {
         'isovalue_au': iso,

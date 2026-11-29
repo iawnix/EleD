@@ -83,6 +83,34 @@ def test_cm5_same_element_zero_distance_raises_value_error():
         _calc_cm5_charges((6, 6), ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)), (0.0, 0.0))
 
 
+def test_cm5_a0_table_alignment_for_heavy_elements():
+    """Verify Period 6/7 CM5 atomic parameters Z=80..87 & 112..118 match Marenich/xtb."""
+    from eled.charges import _A0, _RADII_A
+    assert len(_A0) == 118
+    assert len(_RADII_A) == 118
+    # Z=80 (Hg) is d-block (0.0), Z=81..87 (Tl..Fr) are Period 6 p-block + Fr,
+    # Z=88..112 are zeros, Z=113..118 are Nh..Og.
+    assert _A0[79] == 0.0       # Hg (Z=80)
+    assert _A0[80] == -0.0255   # Tl (Z=81)
+    assert _A0[81] == -0.0277   # Pb (Z=82)
+    assert _A0[82] == -0.0265   # Bi (Z=83)
+    assert _A0[83] == -0.0198   # Po (Z=84)
+    assert _A0[84] == -0.0155   # At (Z=85)
+    assert _A0[85] == -0.0269   # Rn (Z=86)
+    assert _A0[86] == 0.0046    # Fr (Z=87)
+    assert _A0[87] == 0.0       # Ra (Z=88)
+    assert _A0[111] == 0.0      # Cn (Z=112)
+    assert _A0[112] == -0.0179  # Nh (Z=113)
+    assert _A0[117] == -0.0189  # Og (Z=118)
+    # HgH2 pair correction uses a0(Hg) - a0(H) = 0.0 - 0.0056 = -0.0056
+    from math import exp
+    d_hg_h = 1.65
+    expected_shift = 2.0 * (-0.0056) * exp(-2.4740 * (d_hg_h - 1.32 - 0.32))
+    q = _calc_cm5_charges((80, 1, 1), ((0.0, 0.0, 0.0), (0.0, 0.0, d_hg_h), (0.0, 0.0, -d_hg_h)), (0.0, 0.0, 0.0))
+    assert q[0] == pytest.approx(expected_shift, abs=1e-12)
+    assert sum(q) == pytest.approx(0.0, abs=1e-12)
+
+
 @pytest.mark.parametrize('method', ['GFN1-xTB', 'GFN2-xTB'])
 def test_cm5_fukui_requires_one_charge_per_atom(method):
     from test_reactivity import states

@@ -333,6 +333,39 @@ def test_cone_angle_exact_1_2_3_cap_fixed_axis_and_steric_ordering():
     assert c_ov['missing']['cone_angle_deg'] == 'apex_inside_atom_sphere'
     assert c_ov['overlapping_atom_indices'] == [1]
 
+    # Coplanar trigonal planar ML3 (rank-2 triple) and linear antipodal ML2 (gij == pi)
+    r_ml = 2.0
+    r_cap = 0.5
+    true_planar_cone = 2.0 * (90.0 + math.degrees(math.asin(r_cap / r_ml)))
+    ml3 = _mol_from_coords(
+        ['Fe', 'C', 'C', 'C'],
+        [
+            (0.0, 0.0, 0.0),
+            (r_ml, 0.0, 0.0),
+            (-0.5 * r_ml, 0.5 * math.sqrt(3.0) * r_ml, 0.0),
+            (-0.5 * r_ml, -0.5 * math.sqrt(3.0) * r_ml, 0.0),
+        ],
+        [(0, 1), (0, 2), (0, 3)],
+    )
+    c_ml3 = CalcConeAngle(ml3, [1, 2, 3], center=0, radiiAngstrom=[1.0, r_cap, r_cap, r_cap])
+    assert c_ml3['values']['cone_angle_deg'] == pytest.approx(true_planar_cone, abs=1e-9)
+
+    ml4 = _mol_from_coords(
+        ['Pt', 'C', 'C', 'C', 'C'],
+        [(0.0, 0.0, 0.0), (r_ml, 0.0, 0.0), (0.0, r_ml, 0.0), (-r_ml, 0.0, 0.0), (0.0, -r_ml, 0.0)],
+        [(0, 1), (0, 2), (0, 3), (0, 4)],
+    )
+    c_ml4 = CalcConeAngle(ml4, [1, 2, 3, 4], center=0, radiiAngstrom=[1.0, r_cap, r_cap, r_cap, r_cap])
+    assert c_ml4['values']['cone_angle_deg'] == pytest.approx(true_planar_cone, abs=1e-9)
+
+    ml2 = _mol_from_coords(
+        ['Fe', 'C', 'C'],
+        [(0.0, 0.0, 0.0), (0.0, 0.0, r_ml), (0.0, 0.0, -r_ml)],
+        [(0, 1), (0, 2)],
+    )
+    c_ml2 = CalcConeAngle(ml2, [1, 2], center=0, radiiAngstrom=[1.0, r_cap, r_cap])
+    assert c_ml2['values']['cone_angle_deg'] == pytest.approx(true_planar_cone, abs=1e-9)
+
     # Steric ordering: Ni-PH3 < Ni-PMe3 at 2.28 A M-P bond
     def _build_metal_phosphine(smiles: str):
         lig = Chem.AddHs(Chem.MolFromSmiles(smiles))
@@ -395,6 +428,20 @@ def test_quadrant_buried_volume_and_analyze_local_geometry():
     z_mean = 0.5 * (vals['vbur_z_pos_percent'] + vals['vbur_z_neg_percent'])
     assert z_mean == pytest.approx(vals['vbur_percent'], abs=1e-9)
 
+    # Local-frame quadrature guarantees strict rigid-motion invariance for both
+    # xzPlaneAtom-specified and intrinsic-x (xzPlaneAtom=None) quadrant calls.
+    mol_rot = _rigid_transform(mol, _rotation_matrix(), np.array([2.1, -1.3, 0.7]))
+    bv_rot = CalcBuriedVolume(
+        mol_rot, [3], center=0, zAxisAtom=1, xzPlaneAtom=2,
+        sphereRadiusAngstrom=3.5, spacingAngstrom=0.2,
+    )
+    for k in ('vbur_percent', 'vbur_q1_percent', 'vbur_q2_percent', 'vbur_q3_percent', 'vbur_q4_percent'):
+        assert bv_rot['values'][k] == pytest.approx(vals[k], abs=1e-12)
+    bv_no_xz = CalcBuriedVolume(mol, [3], center=0, zAxisAtom=1, sphereRadiusAngstrom=3.5, spacingAngstrom=0.2)
+    bv_no_xz_rot = CalcBuriedVolume(mol_rot, [3], center=0, zAxisAtom=1, sphereRadiusAngstrom=3.5, spacingAngstrom=0.2)
+    for k in ('vbur_percent', 'vbur_q1_percent', 'vbur_q2_percent', 'vbur_q3_percent', 'vbur_q4_percent'):
+        assert bv_no_xz_rot['values'][k] == pytest.approx(bv_no_xz['values'][k], abs=1e-12)
+
     # AnalyzeLocalGeometry supports pyramidalization and coneAngle
     combo = AnalyzeLocalGeometry(
         mol,
@@ -427,6 +474,15 @@ def test_catalog_columns_and_visualization_new_fields():
     for name in ('pyramidalization_p', 'pyramidalization_angle_deg', 'poav_angle_deg',
                  'angle_sum_deg', 'pyramid_height_a'):
         assert name in cat['local_geometry']
+    assert cat['bond']['k_local_ha_bohr2']['unit'] == 'Hartree/Bohr^2'
+    assert cat['bond']['k_local_mdyn_a']['unit'] == 'mDyn/Angstrom'
+    assert cat['bond']['compliance_a_mdyn']['unit'] == 'Angstrom/mDyn'
+    assert cat['bond']['omega_local_cm1']['unit'] == 'cm^-1'
+    assert cat['bond']['rho_au']['unit'] == 'e/Bohr^3'
+    assert cat['bond']['laplacian_au']['unit'] == 'e/Bohr^5'
+    assert cat['bond']['tau_au']['unit'] == 'Hartree/Bohr^3'
+    for dimless in ('elf', 'lol', 'rdg', 'ellipticity'):
+        assert cat['bond'][dimless]['unit'] == 'dimensionless'
     status = DescriptorStatus()
     assert {'j_hole_ev', 'j_electron_ev', 'j_ct_ab_ev', 'j_ct_ba_ev'} <= set(status['recommended'])
 
@@ -496,6 +552,10 @@ def test_dipro_benzene_dimer_degenerate_invariance_and_compiled_parity(library):
     assert res_native['electron']['n_orb_b'] == 2
     assert 0.05 < res_native['j_hole_ev'] < 2.0
     assert 0.05 < res_native['j_electron_ev'] < 2.0
+    # Symmetrized FGR j_eff equals Frobenius / sqrt(sqrt(n_a * n_b)) = j_frob / sqrt(2) for 2x2 degeneracy.
+    assert res_native['hole']['j_eff_ev'] == pytest.approx(
+        res_native['hole']['j_frob_ev'] / math.sqrt(2.0), rel=1e-12
+    )
     assert res_native['hole']['j_signed_ev'] is None
     assert res_native['hole']['missing']['j_signed_ev'] == 'degenerate_subspace_sign_arbitrary'
 

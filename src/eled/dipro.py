@@ -82,6 +82,10 @@ def _dipro_channel(
     """Evaluate Lowdin-orthogonalized DIPRO coupling between MO subsets idx_a and idx_b."""
     if not idx_a or not idx_b:
         reason = f'{missing_label}_frontier_unavailable'
+        missing_fields = (
+            'j_eff_ev', 'j_eff_mev', 'j_frob_ev', 'j_frob_mev', 'j_rms_ev', 'j_signed_ev',
+            'site_energy_a_ev', 'site_energy_b_ev', 'delta_e_site_ev', 'overlap_rms', 'coupling_matrix_ev',
+        )
         return {
             'available': False,
             'orb_idx_a': list(idx_a),
@@ -92,18 +96,14 @@ def _dipro_channel(
             'j_eff_mev': None,
             'j_frob_ev': None,
             'j_frob_mev': None,
+            'j_rms_ev': None,
             'j_signed_ev': None,
             'site_energy_a_ev': None,
             'site_energy_b_ev': None,
             'delta_e_site_ev': None,
             'overlap_rms': None,
             'coupling_matrix_ev': None,
-            'missing': {
-                'j_eff_ev': reason,
-                'j_eff_mev': reason,
-                'j_frob_ev': reason,
-                'j_frob_mev': reason,
-            },
+            'missing': dict.fromkeys(missing_fields, reason),
         }
 
     nao_ab = s_ab.shape[0]
@@ -121,6 +121,10 @@ def _dipro_channel(
     evals, evecs = np.linalg.eigh(s_sub)
     if evals.min() <= 1e-10:
         reason = 'singular_interfragment_orbital_overlap'
+        missing_fields = (
+            'j_eff_ev', 'j_eff_mev', 'j_frob_ev', 'j_frob_mev', 'j_rms_ev', 'j_signed_ev',
+            'site_energy_a_ev', 'site_energy_b_ev', 'delta_e_site_ev', 'overlap_rms', 'coupling_matrix_ev',
+        )
         return {
             'available': False,
             'orb_idx_a': list(idx_a),
@@ -131,13 +135,14 @@ def _dipro_channel(
             'j_eff_mev': None,
             'j_frob_ev': None,
             'j_frob_mev': None,
+            'j_rms_ev': None,
             'j_signed_ev': None,
             'site_energy_a_ev': None,
             'site_energy_b_ev': None,
             'delta_e_site_ev': None,
             'overlap_rms': None,
             'coupling_matrix_ev': None,
-            'missing': {'j_eff_ev': reason, 'j_eff_mev': reason},
+            'missing': dict.fromkeys(missing_fields, reason),
         }
 
     s_inv_half = (evecs * (1.0 / np.sqrt(evals))[None, :]) @ evecs.T
@@ -149,8 +154,13 @@ def _dipro_channel(
     ea_eff = np.diag(h_eff[:na, :na])
     eb_eff = np.diag(h_eff[na:, na:])
 
-    frob = float(np.linalg.norm(j_block, ord='fro'))
-    j_eff = float(math.sqrt(float(np.sum(j_block * j_block)) / float(na * nb)))
+    sum_j2 = float(np.sum(j_block * j_block))
+    frob = float(math.sqrt(sum_j2))
+    # Symmetrized Fermi's Golden Rule effective coupling: sqrt(sum |J_ij|^2 / sqrt(n_a * n_b)).
+    # For a symmetric g-fold degenerate dimer with J_block = diag(J, ..., J), this equals J
+    # (exact FGR state-averaged transfer integral), while preserving A <-> B swap symmetry.
+    j_eff = float(math.sqrt(sum_j2 / math.sqrt(float(na * nb))))
+    j_rms = float(math.sqrt(sum_j2 / float(na * nb)))
     s_rms = float(math.sqrt(float(np.sum(s_block * s_block)) / float(na * nb)))
     ea_mean = float(np.mean(ea_eff))
     eb_mean = float(np.mean(eb_eff))
@@ -172,6 +182,7 @@ def _dipro_channel(
         'j_eff_mev': float(j_eff * 1000.0),
         'j_frob_ev': frob,
         'j_frob_mev': float(frob * 1000.0),
+        'j_rms_ev': j_rms,
         'j_signed_ev': j_signed,
         'site_energy_a_ev': ea_mean,
         'site_energy_b_ev': eb_mean,
@@ -210,6 +221,13 @@ def CalcElectronicCouplingFromResults(
     res_ab = _as_result(complexResult)
     res_a = _as_result(fragmentAResult)
     res_b = _as_result(fragmentBResult)
+    if res_a.method != res_ab.method or res_b.method != res_ab.method:
+        raise ValueError('complex and fragment results must use the same xTB method')
+    if (
+        (res_a.solvent, res_a.solvationModel) != (res_ab.solvent, res_ab.solvationModel)
+        or (res_b.solvent, res_b.solvationModel) != (res_ab.solvent, res_ab.solvationModel)
+    ):
+        raise ValueError('complex and fragment results must use the same solvation settings')
 
     e_ab, _, _, _, c_ab, s_ab, ao_atom_ab, ortho_ab = _overlap_basis(
         res_ab
@@ -240,14 +258,16 @@ def CalcElectronicCouplingFromResults(
     ct_ba = _dipro_channel(h_ao_ev, s_ab, c_a, c_b, ao_a, ao_b, lumo_a, homo_b, 'ct_b_to_a')
 
     missing: dict[str, str] = {}
-    for key, ch in (
-        ('j_hole_ev', hole),
-        ('j_electron_ev', electron),
-        ('j_ct_ab_ev', ct_ab),
-        ('j_ct_ba_ev', ct_ba),
+    for ev_key, mev_key, ch in (
+        ('j_hole_ev', 'j_hole_mev', hole),
+        ('j_electron_ev', 'j_electron_mev', electron),
+        ('j_ct_ab_ev', 'j_ct_ab_mev', ct_ab),
+        ('j_ct_ba_ev', 'j_ct_ba_mev', ct_ba),
     ):
         if not ch['available']:
-            missing[key] = ch['missing'].get('j_eff_ev', 'channel_unavailable')
+            reason = ch['missing'].get('j_eff_ev', 'channel_unavailable')
+            missing[ev_key] = reason
+            missing[mev_key] = reason
 
     payload = {
         'j_hole_ev': hole['j_eff_ev'],
@@ -283,6 +303,7 @@ def CalcElectronicCouplingFromResults(
             'j_eff_mev': 'meV',
             'j_frob_ev': 'eV',
             'j_frob_mev': 'meV',
+            'j_rms_ev': 'eV',
             'j_signed_ev': 'eV',
             'site_energy_a_ev': 'eV',
             'site_energy_b_ev': 'eV',
@@ -295,11 +316,12 @@ def CalcElectronicCouplingFromResults(
             'degeneracy_ev': float(degeneracyEV),
             'frontier_definition': 'aufbau electron count',
             'occupation_tolerance': float(occupationTolerance),
-            'definition': 'H_eff = S_sub^(-1/2) H_sub S_sub^(-1/2); j_eff = sqrt(sum(J_ab^2) / (n_a * n_b))',
+            'definition': 'H_eff = S_sub^(-1/2) H_sub S_sub^(-1/2); j_eff = sqrt(sum(J_ab^2) / sqrt(n_a * n_b)); j_frob = sqrt(sum(J_ab^2))',
         },
         'invariance': (
             'j_eff, j_frob, and overlap_rms are invariant to rigid 3D motion, MO phase flips, '
-            'degenerate frontier subspace rotations, and swapping fragmentA/fragmentB'
+            'and degenerate frontier subspace rotations; swapping fragmentA/fragmentB preserves '
+            'hole and electron couplings and exchanges ct_a_to_b with ct_b_to_a'
         ),
         'missing': missing,
     }
@@ -366,6 +388,10 @@ def CalcElectronicCoupling(
     if full_partition and (q_a + q_b != q_ab):
         raise ValueError(
             f'fragment charges ({q_a} + {q_b}) must sum to complex charge ({q_ab}) for a full partition'
+        )
+    if full_partition and not (abs(u_a - u_b) <= u_ab <= u_a + u_b):
+        raise ValueError(
+            f'fragment unpaired electrons ({u_a}, {u_b}) cannot couple to complex unpaired count ({u_ab})'
         )
 
     opts_ab = replace(

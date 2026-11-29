@@ -52,8 +52,14 @@ def CalcSolvationDescriptors(
     if options is not None and not isinstance(options, XTBOptions):
         raise TypeError('options must be an XTBOptions instance or None')
     base = options or XTBOptions()
-    gas_opts = replace(base, solvent=None, solvationModel='alpb', solvationGrid=None)
-    solv_opts = replace(base, solvent=solv_name, solvationModel=solv_model, solvationGrid=solv_grid)
+    gas_opts = replace(
+        base, solvent=None, solvationModel='alpb', solvationGrid=None,
+        keepOverlap=False, espPointsAngstrom=(), realSpacePointsAngstrom=(),
+    )
+    solv_opts = replace(
+        base, solvent=solv_name, solvationModel=solv_model, solvationGrid=solv_grid,
+        keepOverlap=False, espPointsAngstrom=(), realSpacePointsAngstrom=(),
+    )
 
     gas_res = XTBCalculator(**gas_opts.ToDict()).Calculate(mol)
     solv_res = XTBCalculator(**solv_opts.ToDict()).Calculate(mol)
@@ -87,7 +93,9 @@ def CalcSolvationDescriptors(
     for key, value in sub_terms.items():
         if value is None:
             missing[key] = (
-                'not_separately_returned_by_gfn0'
+                'properties_extension_unavailable'
+                if g_direct is None
+                else 'not_separately_returned_by_gfn0'
                 if solv_res.method == 'GFN0-xTB'
                 else 'properties_extension_unavailable'
             )
@@ -110,13 +118,13 @@ def CalcSolvationDescriptors(
         return float(b - a)
 
     if gas_homo is None:
-        missing['gas_homo_ev'] = 'no_occupied_orbital_under_threshold'
+        missing['gas_homo_ev'] = 'no_occupied_orbitals'
     if solv_homo is None:
-        missing['solv_homo_ev'] = 'no_occupied_orbital_under_threshold'
+        missing['solv_homo_ev'] = 'no_occupied_orbitals'
     if gas_lumo is None:
-        missing['gas_lumo_ev'] = 'no_virtual_orbital_under_threshold'
+        missing['gas_lumo_ev'] = 'no_virtual_orbitals'
     if solv_lumo is None:
-        missing['solv_lumo_ev'] = 'no_virtual_orbital_under_threshold'
+        missing['solv_lumo_ev'] = 'no_virtual_orbitals'
     if gas_gap is None:
         missing['gas_gap_ev'] = 'frontier_orbital_unavailable'
     if solv_gap is None:

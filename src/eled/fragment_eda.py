@@ -145,42 +145,48 @@ def CalcFragmentInteraction(
         )
 
     full_partition = (len(set_a) + len(set_b) == natoms)
-    mol_a = _extract_submol(snapshot, conf_id, idx_a)
-    mol_b = _extract_submol(snapshot, conf_id, idx_b)
-
     q_ab, u_ab = _effective_charge_uhf(snapshot, base.charge, base.numUnpairedElectrons)
-    q_a, u_a = _effective_charge_uhf(mol_a, chargeA, unpairedA)
-    q_b, u_b = _effective_charge_uhf(mol_b, chargeB, unpairedB)
-    if full_partition and (q_a + q_b != q_ab):
-        raise ValueError(
-            f'fragment charges ({q_a} + {q_b}) must sum to complex charge ({q_ab}) for a full partition'
-        )
 
     opts_ab = replace(
         base, confId=conf_id, charge=q_ab, numUnpairedElectrons=u_ab, keepOverlap=True,
         espPointsAngstrom=(), realSpacePointsAngstrom=(),
     )
-    opts_a = replace(
-        base, confId=0, charge=q_a, numUnpairedElectrons=u_a, keepOverlap=True,
-        espPointsAngstrom=(), realSpacePointsAngstrom=(),
-    )
-    opts_b = replace(
-        base, confId=0, charge=q_b, numUnpairedElectrons=u_b, keepOverlap=True,
-        espPointsAngstrom=(), realSpacePointsAngstrom=(),
-    )
 
-    raw_ab = _calculate(snapshot, opts_ab, interface)
-    raw_a = _calculate(mol_a, opts_a, interface)
-    raw_b = _calculate(mol_b, opts_b, interface)
-
-    res_ab = _as_result(raw_ab)
-    res_a = _as_result(raw_a)
-    res_b = _as_result(raw_b)
-
-    # 1. Energy decomposition delta = AB - A - B.
-    dec_ab = CalcEnergyDecomposition(raw_ab)
-    dec_a = CalcEnergyDecomposition(raw_a)
-    dec_b = CalcEnergyDecomposition(raw_b)
+    if full_partition:
+        mol_a = _extract_submol(snapshot, conf_id, idx_a)
+        mol_b = _extract_submol(snapshot, conf_id, idx_b)
+        q_a, u_a = _effective_charge_uhf(mol_a, chargeA, unpairedA)
+        q_b, u_b = _effective_charge_uhf(mol_b, chargeB, unpairedB)
+        if q_a + q_b != q_ab:
+            raise ValueError(
+                f'fragment charges ({q_a} + {q_b}) must sum to complex charge ({q_ab}) for a full partition'
+            )
+        if not (abs(u_a - u_b) <= u_ab <= u_a + u_b):
+            raise ValueError(
+                f'fragment unpaired electrons ({u_a}, {u_b}) cannot couple to complex unpaired count ({u_ab})'
+            )
+        opts_a = replace(
+            base, confId=0, charge=q_a, numUnpairedElectrons=u_a, keepOverlap=True,
+            espPointsAngstrom=(), realSpacePointsAngstrom=(),
+        )
+        opts_b = replace(
+            base, confId=0, charge=q_b, numUnpairedElectrons=u_b, keepOverlap=True,
+            espPointsAngstrom=(), realSpacePointsAngstrom=(),
+        )
+        raw_ab = _calculate(snapshot, opts_ab, interface)
+        raw_a = _calculate(mol_a, opts_a, interface)
+        raw_b = _calculate(mol_b, opts_b, interface)
+        res_ab = _as_result(raw_ab)
+        res_a = _as_result(raw_a)
+        res_b = _as_result(raw_b)
+    else:
+        q_a = int(chargeA) if chargeA is not None else None
+        q_b = int(chargeB) if chargeB is not None else None
+        u_a = int(unpairedA) if unpairedA is not None else None
+        u_b = int(unpairedB) if unpairedB is not None else None
+        raw_ab = _calculate(snapshot, opts_ab, interface)
+        res_ab = _as_result(raw_ab)
+        raw_a = raw_b = res_a = res_b = None
 
     energy_keys = (
         ('delta_e_total', 'e_total_ha'),
@@ -195,45 +201,60 @@ def CalcFragmentInteraction(
     )
     energies: dict[str, float | None] = {}
     missing: dict[str, str] = {}
-    for out_prefix, src_key in energy_keys:
-        if src_key == 'e_total_ha':
-            val = _delta_opt(res_ab.totalEnergyHartree, res_a.totalEnergyHartree, res_b.totalEnergyHartree)
+    if full_partition:
+        # 1. Energy decomposition delta = AB - A - B.
+        dec_ab = CalcEnergyDecomposition(raw_ab)
+        dec_a = CalcEnergyDecomposition(raw_a)
+        dec_b = CalcEnergyDecomposition(raw_b)
+        for out_prefix, src_key in energy_keys:
+            if src_key == 'e_total_ha':
+                val = _delta_opt(res_ab.totalEnergyHartree, res_a.totalEnergyHartree, res_b.totalEnergyHartree)
+            else:
+                val = _delta_opt(dec_ab.get(src_key), dec_a.get(src_key), dec_b.get(src_key))
+            energies[f'{out_prefix}_ha'] = val
+            energies[f'{out_prefix}_kcalmol'] = float(val * HARTREE_TO_KCAL_MOL) if val is not None else None
+            if val is None:
+                reason = (
+                    dec_ab['missing'].get(src_key)
+                    or dec_a['missing'].get(src_key)
+                    or dec_b['missing'].get(src_key)
+                    or 'energy_component_unavailable'
+                )
+                missing[f'{out_prefix}_ha'] = reason
+                missing[f'{out_prefix}_kcalmol'] = reason
+
+        # 2. Charge transfer from fragment A to fragment B (positive = A donates electrons to B).
+        q_comp = _charges(res_ab)
+        q_iso_a = _charges(res_a)
+        ct_scc: float | None = float(np.sum(q_comp[idx_a]) - np.sum(q_iso_a))
+
+        cm5_comp = _cm5_charges(res_ab)
+        cm5_iso_a = _cm5_charges(res_a)
+        if len(cm5_comp) and len(cm5_iso_a):
+            ct_cm5: float | None = float(np.sum(cm5_comp[idx_a]) - np.sum(cm5_iso_a))
         else:
-            val = _delta_opt(dec_ab.get(src_key), dec_a.get(src_key), dec_b.get(src_key))
-        energies[f'{out_prefix}_ha'] = val
-        energies[f'{out_prefix}_kcalmol'] = float(val * HARTREE_TO_KCAL_MOL) if val is not None else None
-        if val is None:
-            reason = (
-                dec_ab['missing'].get(src_key)
-                or dec_a['missing'].get(src_key)
-                or dec_b['missing'].get(src_key)
-                or 'energy_component_unavailable'
+            ct_cm5 = None
+            missing['ct_cm5_a_to_b_e'] = (
+                'cm5_unavailable_for_gfn0' if res_ab.method == 'GFN0-xTB' else 'cm5_charges_unavailable'
             )
-            missing[f'{out_prefix}_ha'] = reason
-            missing[f'{out_prefix}_kcalmol'] = reason
 
-    # 2. Charge transfer from fragment A to fragment B (positive = A donates electrons to B).
-    q_comp = _charges(res_ab)
-    q_iso_a = _charges(res_a)
-    ct_scc = float(np.sum(q_comp[idx_a]) - np.sum(q_iso_a))
-
-    cm5_comp = _cm5_charges(res_ab)
-    cm5_iso_a = _cm5_charges(res_a)
-    if len(cm5_comp) and len(cm5_iso_a):
-        ct_cm5: float | None = float(np.sum(cm5_comp[idx_a]) - np.sum(cm5_iso_a))
+        low_ab = np.asarray(CalcOrbitalPopulations(res_ab, scheme='lowdin')['mo_n_e'], dtype=float)
+        low_a = np.asarray(CalcOrbitalPopulations(res_a, scheme='lowdin')['mo_n_e'], dtype=float)
+        mul_ab = np.asarray(CalcOrbitalPopulations(res_ab, scheme='mulliken')['mo_n_e'], dtype=float)
+        mul_a = np.asarray(CalcOrbitalPopulations(res_a, scheme='mulliken')['mo_n_e'], dtype=float)
+        # Electron population lost by fragment A = N_A(isolated) - N_A(complex).
+        ct_lowdin: float | None = float(np.sum(low_a) - np.sum(low_ab[idx_a]))
+        ct_mulliken: float | None = float(np.sum(mul_a) - np.sum(mul_ab[idx_a]))
     else:
-        ct_cm5 = None
-        missing['ct_cm5_a_to_b_e'] = (
-            'cm5_unavailable_for_gfn0' if res_ab.method == 'GFN0-xTB' else 'cm5_charges_unavailable'
-        )
-
-    low_ab = np.asarray(CalcOrbitalPopulations(res_ab, scheme='lowdin')['mo_n_e'], dtype=float)
-    low_a = np.asarray(CalcOrbitalPopulations(res_a, scheme='lowdin')['mo_n_e'], dtype=float)
-    mul_ab = np.asarray(CalcOrbitalPopulations(res_ab, scheme='mulliken')['mo_n_e'], dtype=float)
-    mul_a = np.asarray(CalcOrbitalPopulations(res_a, scheme='mulliken')['mo_n_e'], dtype=float)
-    # Electron population lost by fragment A = N_A(isolated) - N_A(complex).
-    ct_lowdin = float(np.sum(low_a) - np.sum(low_ab[idx_a]))
-    ct_mulliken = float(np.sum(mul_a) - np.sum(mul_ab[idx_a]))
+        non_full_reason = 'non_full_partition_spectator_atoms_present'
+        for out_prefix, _ in energy_keys:
+            energies[f'{out_prefix}_ha'] = None
+            energies[f'{out_prefix}_kcalmol'] = None
+            missing[f'{out_prefix}_ha'] = non_full_reason
+            missing[f'{out_prefix}_kcalmol'] = non_full_reason
+        ct_scc = ct_cm5 = ct_lowdin = ct_mulliken = None
+        for ct_key in ('ct_scc_a_to_b_e', 'ct_cm5_a_to_b_e', 'ct_lowdin_a_to_b_e', 'ct_mulliken_a_to_b_e'):
+            missing[ct_key] = non_full_reason
 
     # 3. Inter-fragment bonding in complex (WBO, COOP, ECOHP, condensed linear response, dipole shift).
     wbo_mat = _wbo(res_ab, natoms)
@@ -265,16 +286,23 @@ def CalcFragmentInteraction(
         chi_inter = None
         missing['chi_inter_e_per_ev'] = lr['missing'].get('chi_e_per_ev', 'linear_response_unavailable')
 
-    dip_ab = np.asarray(res_ab.dipoleAtomicUnits, dtype=float)
-    dip_a = np.asarray(res_a.dipoleAtomicUnits, dtype=float)
-    dip_b = np.asarray(res_b.dipoleAtomicUnits, dtype=float)
-    if len(dip_ab) == 3 and len(dip_a) == 3 and len(dip_b) == 3:
-        delta_dip_au = float(np.linalg.norm(dip_ab - dip_a - dip_b))
-        delta_dip_debye: float | None = float(delta_dip_au * AU_DIPOLE_TO_DEBYE)
+    if full_partition:
+        dip_ab = np.asarray(res_ab.dipoleAtomicUnits, dtype=float)
+        dip_a = np.asarray(res_a.dipoleAtomicUnits, dtype=float)
+        dip_b = np.asarray(res_b.dipoleAtomicUnits, dtype=float)
+        if len(dip_ab) == 3 and len(dip_a) == 3 and len(dip_b) == 3:
+            delta_dip_au: float | None = float(np.linalg.norm(dip_ab - dip_a - dip_b))
+            delta_dip_debye: float | None = float(delta_dip_au * AU_DIPOLE_TO_DEBYE)
+        else:
+            delta_dip_au = None
+            delta_dip_debye = None
+            missing['delta_dipole_ebohr'] = 'dipole_unavailable'
+            missing['delta_dipole_debye'] = 'dipole_unavailable'
     else:
         delta_dip_au = None
         delta_dip_debye = None
-        missing['delta_dipole_debye'] = 'dipole_unavailable'
+        missing['delta_dipole_ebohr'] = 'non_full_partition_spectator_atoms_present'
+        missing['delta_dipole_debye'] = 'non_full_partition_spectator_atoms_present'
 
     payload = {
         **energies,
@@ -290,14 +318,15 @@ def CalcFragmentInteraction(
         'delta_dipole_debye': delta_dip_debye,
         'orthonormality_error': ortho_err,
         'fragments': {
-            'fragment_a': {'atom_indices': idx_a.tolist(), 'charge': int(q_a), 'uhf': int(u_a)},
-            'fragment_b': {'atom_indices': idx_b.tolist(), 'charge': int(q_b), 'uhf': int(u_b)},
+            'fragment_a': {'atom_indices': idx_a.tolist(), 'charge': q_a, 'uhf': u_a},
+            'fragment_b': {'atom_indices': idx_b.tolist(), 'charge': q_b, 'uhf': u_b},
             'complex': {'charge': int(q_ab), 'uhf': int(u_ab)},
             'full_partition': full_partition,
             'covalent_bonds_cut': len(crossing),
         },
         'method': res_ab.method,
         'backend': res_ab.backend,
+        'charge_model': res_ab.chargeModel,
         'units': {
             **{f'{p}_ha': 'Hartree' for p, _ in energy_keys},
             **{f'{p}_kcalmol': 'kcal/mol' for p, _ in energy_keys},
@@ -316,11 +345,12 @@ def CalcFragmentInteraction(
             'protocol': FRAGMENT_EDA_PROTOCOL,
             'interface': interface,
             'allow_covalent_cut': allowCovalentCut,
+            'charge_model': res_ab.chargeModel,
             'frontier_definition': 'aufbau electron count',
             'charge_transfer_sign': 'positive means electrons transferred from fragmentA to fragmentB',
             'coop_sign': 'positive for net inter-fragment bonding, negative for antibonding/Pauli repulsion',
-            'ecohp_sign': 'negative for inter-fragment bonding stabilization, positive for destabilization',
-            'dipole_origin_note': 'delta_dipole is origin-independent only when both fragments are neutral',
+            'ecohp_sign': 'negative for inter-fragment bonding stabilization, positive for destabilization (eigenvalue-weighted Mulliken overlap proxy)',
+            'dipole_origin_note': 'delta_dipole = ||mu(AB) - mu(A) - mu(B)|| is origin-independent for any full partition where q_AB = q_A + q_B',
             'conformer_id': conf_id,
             'solvent': res_ab.solvent,
             'solvation_model': res_ab.solvationModel,

@@ -97,6 +97,9 @@ def _realspace_samples(result):
     )
 
 
+_FORTRAN_DENSITY_FLOOR = 1e-30
+
+
 def CalcRealSpaceProperties(
     result: Any,
     *,
@@ -104,16 +107,17 @@ def CalcRealSpaceProperties(
 ) -> dict[str, Any]:
     """Return sampled real-space density, ALIE, virtual density, and LEA without engine calls.
 
-    Points where ``density <= densityCutoffAU`` have ``alie_ev = None``; points
-    where ``vir_density <= densityCutoffAU`` have ``lea_ev = None`` (undefined
-    ratios are never encoded as zero).
+    Points where ``density <= max(densityCutoffAU, 1e-30)`` have
+    ``alie_ev = None``; points where ``vir_density <= max(densityCutoffAU, 1e-30)``
+    have ``lea_ev = None`` (undefined ratios are never encoded as zero).
     """
     cutoff = _validate_nonnegative_real(densityCutoffAU, 'densityCutoffAU')
+    eff_cutoff = max(cutoff, _FORTRAN_DENSITY_FLOOR)
     res = _as_result(result)
     points, density, alie, vir_density, lea = _realspace_samples(res)
 
-    alie_valid = density > cutoff
-    lea_valid = vir_density > cutoff
+    alie_valid = density > eff_cutoff
+    lea_valid = vir_density > eff_cutoff
     alie_out = [float(alie[i]) if alie_valid[i] else None for i in range(len(density))]
     lea_out = [float(lea[i]) if lea_valid[i] else None for i in range(len(vir_density))]
 
@@ -568,7 +572,7 @@ def CalcDensityIsosurface(
             t_lo[c_idx] = 1e-4
             pts_c = origins[c_idx] + t_lo[c_idx, None] * ray_dirs[c_idx]
             rho_lo[c_idx] = _eval_rho_batch(library, environment, results, pts_c)
-            newly_active = rho_lo[c_idx] >= iso
+            newly_active = (rho_lo[c_idx] >= iso) & (rho_hi[c_idx] <= iso)
             active[c_idx[newly_active]] = True
 
         active_idx = np.flatnonzero(active)
@@ -804,6 +808,7 @@ def CalcRealSpaceTopology(
         raise ValueError('pointsAngstrom must contain at least one 3D coordinate')
     occ_thr = _validate_nonnegative_real(occThreshold, 'occThreshold')
     cutoff = _validate_nonnegative_real(densityCutoffAU, 'densityCutoffAU')
+    eff_cutoff = max(cutoff, _FORTRAN_DENSITY_FLOOR)
 
     snapshot = Chem.Mol(mol)
     base = options or XTBOptions()
@@ -850,7 +855,7 @@ def CalcRealSpaceTopology(
         g_norm = float(np.linalg.norm(g_vec))
         eigs = _unpack_hessian_eigenvalues(hess[i])
         row_missing: dict[str, str] = {}
-        if d_i > cutoff:
+        if d_i > eff_cutoff:
             elf_v: float | None = float(elf[i])
             lol_v: float | None = float(lol[i])
             rdg_v: float | None = float(rdg[i])
@@ -940,6 +945,7 @@ def CalcBondDensityTopology(
         raise ValueError('refineAlongBond must be bool')
     occ_thr = _validate_nonnegative_real(occThreshold, 'occThreshold')
     cutoff = _validate_nonnegative_real(densityCutoffAU, 'densityCutoffAU')
+    eff_cutoff = max(cutoff, _FORTRAN_DENSITY_FLOOR)
 
     snapshot = Chem.Mol(mol)
     base = options or XTBOptions()
@@ -959,7 +965,28 @@ def CalcBondDensityTopology(
             raise ValueError(f'bond {b_idx} ({a}-{b}) has degenerate length')
         bonds_meta.append((b_idx, a, b, length))
 
+    bond_units = {
+        'bond_length_a': 'angstrom',
+        'position_fraction': 'dimensionless',
+        'point_angstrom': 'angstrom',
+        'rho_au': 'e/Bohr^3',
+        'grad_norm_au': 'e/Bohr^4',
+        'laplacian_au': 'e/Bohr^5',
+        'tau_au': 'Hartree/Bohr^3',
+        'elf': 'dimensionless',
+        'lol': 'dimensionless',
+        'rdg': 'dimensionless',
+        'sign_lambda2_rho_au': 'e/Bohr^3',
+        'hessian_eigenvalues_au': 'e/Bohr^5',
+        'ellipticity': 'dimensionless',
+    }
+    invariance_note = (
+        'all scalar bond topology fields are rigid-motion and bond-reversal invariant '
+        '(position_fraction transforms as 1 - t on bond reversal); preserves RDKit bond order'
+    )
+
     if not bonds_meta:
+        _resolve_options(base)
         payload = {
             'n_bonds': 0,
             'bonds': [],
@@ -969,7 +996,7 @@ def CalcBondDensityTopology(
                 'GFN-xTB uses a minimal valence Cartesian GTO basis without core electrons; '
                 'bond topology reflects valence electron density rather than all-electron DFT QTAIM.'
             ),
-            'units': {},
+            'units': bond_units,
             'analysis_settings': {
                 'protocol': REALSPACE_TOPOLOGY_PROTOCOL,
                 'refine_along_bond': refineAlongBond,
@@ -977,7 +1004,7 @@ def CalcBondDensityTopology(
                 'density_cutoff_au': cutoff,
                 'conformer_id': conf_id,
             },
-            'invariance': 'all scalar bond topology fields are rigid-motion and bond-reversal invariant; preserves RDKit bond order',
+            'invariance': invariance_note,
             'missing': {'bonds': 'molecule_has_no_bonds'},
         }
         return json.loads(json.dumps(payload, allow_nan=False))
@@ -1040,11 +1067,24 @@ def CalcBondDensityTopology(
                 f2 = np.where(keep_left, f2_new, f_eval)
                 x1, x2 = x1_new, x2_new
             t_opt = 0.5 * (lo + hi)
+            # In valence-only GFN-xTB (no core electrons), polar/multiple heavy-atom
+            # bonds (e.g. C=O, C#N, C-F) can lack an interior minimum along the bond
+            # because rho dips at heavy nuclei. When golden-section converges onto the
+            # search box boundary [0.15, 0.85], fall back to the bond midpoint t = 0.5
+            # rather than evaluating inside the nuclear core dip.
+            hit_boundary = (t_opt <= 0.155) | (t_opt >= 0.845)
+            t_opt = np.where(hit_boundary, 0.5, t_opt)
+            search_status = [
+                'midpoint_fallback_no_interior_minimum' if bool(hb) else 'interior_minimum'
+                for hb in hit_boundary
+            ]
         else:
             t_opt = np.full(n_bonds, 0.5, dtype=float)
+            search_status = ['midpoint_fixed'] * n_bonds
 
         eval_pts = r_beg + t_opt[:, None] * (r_end - r_beg)
         captured['t_opt'] = t_opt
+        captured['search_status'] = search_status
         captured['pts'] = eval_pts
         captured.update(library.realspace_derivs_data(environment, results, eval_pts, occ_threshold=occ_thr))
         return {}
@@ -1059,7 +1099,7 @@ def CalcBondDensityTopology(
         g_norm = float(np.linalg.norm(captured['grad_rho'][i]))
         eigs = _unpack_hessian_eigenvalues(captured['hess_rho'][i])
         row_missing: dict[str, str] = {}
-        if d_i > cutoff:
+        if d_i > eff_cutoff:
             elf_v: float | None = float(captured['elf'][i])
             lol_v: float | None = float(captured['lol'][i])
             rdg_v: float | None = float(captured['rdg'][i])
@@ -1079,6 +1119,7 @@ def CalcBondDensityTopology(
             'end_atom_index': b,
             'bond_length_a': length,
             'position_fraction': float(captured['t_opt'][i]),
+            'bcp_search_status': captured['search_status'][i],
             'point_angstrom': [float(v) for v in captured['pts'][i]],
             'rho_au': d_i,
             'grad_norm_au': g_norm,
@@ -1102,21 +1143,7 @@ def CalcBondDensityTopology(
             'GFN-xTB uses a minimal valence Cartesian GTO basis without core electrons; '
             'bond topology reflects valence electron density rather than all-electron DFT QTAIM.'
         ),
-        'units': {
-            'bond_length_a': 'angstrom',
-            'position_fraction': 'dimensionless',
-            'point_angstrom': 'angstrom',
-            'rho_au': 'e/Bohr^3',
-            'grad_norm_au': 'e/Bohr^4',
-            'laplacian_au': 'e/Bohr^5',
-            'tau_au': 'Hartree/Bohr^3',
-            'elf': 'dimensionless',
-            'lol': 'dimensionless',
-            'rdg': 'dimensionless',
-            'sign_lambda2_rho_au': 'e/Bohr^3',
-            'hessian_eigenvalues_au': 'e/Bohr^5',
-            'ellipticity': 'dimensionless',
-        },
+        'units': bond_units,
         'analysis_settings': {
             'protocol': REALSPACE_TOPOLOGY_PROTOCOL,
             'refine_along_bond': refineAlongBond,
@@ -1125,7 +1152,7 @@ def CalcBondDensityTopology(
             'ellipticity_definition': 'lambda_1 / lambda_2 - 1 for (3,-1) saddle signature (lambda_1 <= lambda_2 < 0 < lambda_3)',
             'conformer_id': conf_id,
         },
-        'invariance': 'all scalar bond topology fields are rigid-motion and bond-reversal invariant; preserves RDKit bond order',
+        'invariance': invariance_note,
         'missing': {'bonds': bond_missing_summary} if bond_missing_summary else {},
     }
     return json.loads(json.dumps(payload, allow_nan=False))
@@ -1141,6 +1168,7 @@ def CalcNCIDescriptors(
     rhoMinAU: float = 1e-4,
     strongAttractiveCutoffAU: float = -0.02,
     strongRepulsiveCutoffAU: float = 0.01,
+    coreMaskRadiusFactor: float = 0.65,
     fragmentA: Any = None,
     fragmentB: Any = None,
     occThreshold: float = 1e-7,
@@ -1159,11 +1187,17 @@ def CalcNCIDescriptors(
     - ``vdw``: ``strongAttractiveCutoffAU <= sign(lambda2)*rho <= strongRepulsiveCutoffAU``
     - ``repulsive``: ``sign(lambda2)*rho > strongRepulsiveCutoffAU`` (steric repulsion)
 
+    To prevent GFN-xTB's coreless valence-only heavy-atom nuclei (``Z >= 3``)
+    from producing spurious low-density cavities inside atomic cores, voxels
+    within ``coreMaskRadiusFactor * r_cov(Z)`` (default ``0.65 * r_cov``) of
+    any heavy nucleus are excluded before NCI evaluation.
+
     When ``fragmentA`` and ``fragmentB`` (disjoint atom index sequences) are
     provided, the sampling box focuses on the interface region between the two
     fragments (points within ``paddingAngstrom + 2.5 A`` of both fragments).
     """
     from rdkit import Chem
+    from .charges import _RADII_A
     from .electronic_descriptors import _indices
 
     _require_mol(mol)
@@ -1174,6 +1208,7 @@ def CalcNCIDescriptors(
     rho_min = _validate_nonnegative_real(rhoMinAU, 'rhoMinAU')
     if rho_min >= rho_cut:
         raise ValueError('rhoMinAU must be strictly less than rhoCutoffAU')
+    core_factor = _validate_nonnegative_real(coreMaskRadiusFactor, 'coreMaskRadiusFactor')
     occ_thr = _validate_nonnegative_real(occThreshold, 'occThreshold')
     for label, val in (
         ('strongAttractiveCutoffAU', strongAttractiveCutoffAU),
@@ -1233,6 +1268,26 @@ def CalcNCIDescriptors(
         d_b = np.min(np.linalg.norm(grid_pts[:, None, :] - coords[None, idx_b, :], axis=2), axis=1)
         keep = (d_a <= interface_cutoff) & (d_b <= interface_cutoff)
         grid_pts = grid_pts[keep]
+
+    if core_factor > 0.0 and len(grid_pts) > 0:
+        heavy_idx = [
+            i for i, atom in enumerate(snapshot.GetAtoms())
+            if int(atom.GetAtomicNum()) >= 3
+        ]
+        if heavy_idx:
+            heavy_coords = coords[heavy_idx]
+            heavy_r2 = np.array(
+                [
+                    (core_factor * _RADII_A[min(int(snapshot.GetAtomWithIdx(i).GetAtomicNum()), 118) - 1]) ** 2
+                    for i in heavy_idx
+                ],
+                dtype=float,
+            )
+            outside_cores = np.ones(len(grid_pts), dtype=bool)
+            for hc, r2_cut in zip(heavy_coords, heavy_r2):
+                diff = grid_pts - hc[None, :]
+                outside_cores &= np.einsum('ij,ij->i', diff, diff) >= r2_cut
+            grid_pts = grid_pts[outside_cores]
 
     dv_a3 = float(spacing ** 3)
     dv_bohr3 = float(dv_a3 * (ANGSTROM_TO_BOHR ** 3))
@@ -1325,8 +1380,8 @@ def CalcNCIDescriptors(
         'method': result.method,
         'backend': result.backend,
         'valence_density_note': (
-            'Computed from GFN-xTB valence electron density; core density is absent, '
-            'which has negligible effect in the low-density non-covalent interaction regime.'
+            'Computed from GFN-xTB valence electron density with heavy-atom (Z >= 3) core spheres '
+            f'(radius = {core_factor:g} * r_cov) masked to prevent spurious coreless nuclear cavities.'
         ),
         'units': {
             'volume_a3': 'angstrom^3',
@@ -1343,6 +1398,7 @@ def CalcNCIDescriptors(
             'padding_a': padding,
             'rdg_cutoff': rdg_cut,
             'rho_cutoff_au': rho_cut,
+            'core_mask_radius_factor': core_factor,
             'rho_min_au': rho_min,
             'strong_attractive_cutoff_au': att_cut,
             'strong_repulsive_cutoff_au': rep_cut,

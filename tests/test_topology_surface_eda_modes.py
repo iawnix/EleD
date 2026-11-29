@@ -108,7 +108,12 @@ def test_local_bond_force_constants_analytical_diatomic_and_rotation_invariance(
     hess[0, 3] = -k_au
     hess[3, 0] = -k_au
 
-    out = CalcLocalBondForceConstantsFromHessian(mol, hess)
+    # Without gradientHartreePerBohr, stationarity cannot be verified -> None + missing.
+    out_nograd = CalcLocalBondForceConstantsFromHessian(mol, hess)
+    assert out_nograd['is_stationary_point'] is None
+    assert out_nograd['missing']['is_stationary_point'] == 'gradient_not_provided'
+
+    out = CalcLocalBondForceConstantsFromHessian(mol, hess, gradientHartreePerBohr=np.zeros((2, 3)))
     assert out['is_stationary_point'] is True
     assert out['n_bonds'] == 1
     b0 = out['bonds'][0]
@@ -326,3 +331,116 @@ def test_cremer_kraka_local_force_constants_water_and_thermochemistry_hessian_re
     rot_res = CalcLocalBondForceConstants(water_rot, options=opts)
     assert rot_res['bonds'][0]['k_local_mdyn_a'] == pytest.approx(direct['bonds'][0]['k_local_mdyn_a'], rel=1e-4)
     json.dumps(direct, allow_nan=False)
+
+
+@pytest.mark.integration
+def test_physics_regressions_polar_bcp_nci_core_mask_openshell_elf_obstructed_ray_and_nonfull_eda(library):
+    opts = XTBOptions(method='GFN2-xTB', xtbLibrary=library)
+
+    # 1. Polar heavy-atom bond (formaldehyde C=O): valence-only rho has no interior minimum,
+    #    so BCP refinement must fall back to midpoint t=0.5 instead of colliding with t=0.15.
+    h2co = _make_mol('C=O', seed=1)
+    top_co = CalcBondDensityTopology(h2co, options=opts, refineAlongBond=True)
+    co_bond = [
+        b for b in top_co['bonds']
+        if {h2co.GetAtomWithIdx(b['begin_atom_index']).GetAtomicNum(),
+            h2co.GetAtomWithIdx(b['end_atom_index']).GetAtomicNum()} == {6, 8}
+    ][0]
+    assert co_bond['bcp_search_status'] == 'midpoint_fallback_no_interior_minimum'
+    assert co_bond['position_fraction'] == pytest.approx(0.5, abs=1e-12)
+    assert co_bond['elf'] is not None and co_bond['elf'] > 0.5
+
+    # 2. Isolated heavy atoms (e.g., Ne, Ar) have coreless valence nuclei in GFN-xTB that
+    #    produce spurious RDG=0 repulsive core cavities when unmasked (coreMaskRadiusFactor=0.0);
+    #    the default heavy-atom core mask (0.65 * r_cov) must eliminate them completely.
+    rw_ne = Chem.RWMol()
+    ne_atom = Chem.Atom(10)
+    ne_atom.SetNoImplicit(True)
+    rw_ne.AddAtom(ne_atom)
+    ne_mol = rw_ne.GetMol()
+    ne_mol.UpdatePropertyCache(strict=False)
+    c_ne = Chem.Conformer(1)
+    c_ne.Set3D(True)
+    c_ne.SetAtomPosition(0, (0.0, 0.0, 0.0))
+    ne_mol.AddConformer(c_ne, assignId=True)
+    nci_ne_unmasked = CalcNCIDescriptors(
+        ne_mol,
+        gridSpacingAngstrom=0.20,
+        paddingAngstrom=1.0,
+        coreMaskRadiusFactor=0.0,
+        options=opts,
+    )
+    nci_ne_masked = CalcNCIDescriptors(
+        ne_mol,
+        gridSpacingAngstrom=0.20,
+        paddingAngstrom=1.0,
+        options=opts,
+    )
+    assert nci_ne_unmasked['n_nci_points'] > 0
+    assert nci_ne_unmasked['repulsive']['n_points'] > 0
+    assert nci_ne_masked['n_nci_points'] == 0
+
+    # 3. Open-shell 1-electron H atom must use exact spin-polarized ELF & LOL (c_fermi_spin).
+    rw_h = Chem.RWMol()
+    ha = Chem.Atom(1)
+    ha.SetNoImplicit(True)
+    rw_h.AddAtom(ha)
+    h_atom = rw_h.GetMol()
+    h_atom.UpdatePropertyCache(strict=False)
+    ch = Chem.Conformer(1)
+    ch.Set3D(True)
+    ch.SetAtomPosition(0, (0.0, 0.0, 0.0))
+    h_atom.AddConformer(ch, assignId=True)
+    rs_h = CalcRealSpaceTopology(
+        h_atom,
+        [(0.5, 0.0, 0.0)],
+        options=XTBOptions(method='GFN2-xTB', xtbLibrary=library, numUnpairedElectrons=1),
+    )
+    pt_h = rs_h['points'][0]
+    d0_spin = 0.3 * ((6.0 * math.pi ** 2) ** (2.0 / 3.0)) * (pt_h['density_au'] ** (5.0 / 3.0))
+    expected_lol = d0_spin / (d0_spin + pt_h['tau_au'])
+    assert pt_h['elf'] == pytest.approx(1.0, abs=1e-10)
+    assert pt_h['lol'] == pytest.approx(expected_lol, abs=1e-10)
+
+    # 4. Obstructed directed HBD ray (F-H...Ne with Ne blocking +x) must report buried, not jump through Ne.
+    rw_obs = Chem.RWMol()
+    for z in (9, 1, 10):
+        a = Chem.Atom(z)
+        a.SetNoImplicit(True)
+        rw_obs.AddAtom(a)
+    rw_obs.AddBond(0, 1, Chem.BondType.SINGLE)
+    hf_ne = rw_obs.GetMol()
+    hf_ne.UpdatePropertyCache(strict=False)
+    co = Chem.Conformer(3)
+    co.Set3D(True)
+    for idx, xyz in enumerate(((0.0, 0.0, 0.0), (0.92, 0.0, 0.0), (2.6, 0.0, 0.0))):
+        co.SetAtomPosition(idx, xyz)
+    hf_ne.AddConformer(co, assignId=True)
+    ds_obs = CalcDirectedSurfaceDescriptors(hf_ne, options=opts, includeSigmaHoles=False, includePiHoles=False)
+    assert ds_obs['hbd_sites'][0]['v_hbd_au'] is None
+    assert ds_obs['hbd_sites'][0]['missing']['v_hbd_au'] == 'isosurface_ray_buried_or_unbracketed'
+    assert ds_obs['missing']['v_hbd_max_au'] == 'all_hbd_sites_buried_or_unbracketed'
+
+    # 5. Non-full partition Fragment EDA withholds two-body delta energies & CT rather than contaminating them.
+    dimer = _make_water_dimer()
+    rw_w3 = Chem.RWMol(dimer)
+    o3 = rw_w3.AddAtom(Chem.Atom(8))
+    h3a = rw_w3.AddAtom(Chem.Atom(1))
+    h3b = rw_w3.AddAtom(Chem.Atom(1))
+    for idx in (o3, h3a, h3b):
+        rw_w3.GetAtomWithIdx(idx).SetNoImplicit(True)
+    rw_w3.AddBond(o3, h3a, Chem.BondType.SINGLE)
+    rw_w3.AddBond(o3, h3b, Chem.BondType.SINGLE)
+    w3 = rw_w3.GetMol()
+    w3.UpdatePropertyCache(strict=False)
+    c3 = w3.GetConformer()
+    c3.SetAtomPosition(o3, (0.0, 4.0, 0.0))
+    c3.SetAtomPosition(h3a, (0.96, 4.0, 0.0))
+    c3.SetAtomPosition(h3b, (-0.24, 4.93, 0.0))
+    eda_sub = CalcFragmentInteraction(w3, [0, 1, 2], [3, 4, 5], options=opts)
+    assert eda_sub['fragments']['full_partition'] is False
+    assert eda_sub['delta_e_total_ha'] is None
+    assert eda_sub['ct_scc_a_to_b_e'] is None
+    assert eda_sub['delta_dipole_debye'] is None
+    assert eda_sub['missing']['delta_e_total_ha'] == 'non_full_partition_spectator_atoms_present'
+    assert eda_sub['wbo_inter'] is not None and eda_sub['wbo_inter'] > 0.01

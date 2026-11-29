@@ -57,7 +57,7 @@ def _unweighted_external_basis(coords_bohr: np.ndarray) -> np.ndarray:
     cols = []
     for axis in range(3):
         v = np.zeros((natoms, 3), dtype=float)
-        v[:, axis] = 1.0
+        v[:, axis] = 1.0 / math.sqrt(float(natoms))
         cols.append(v.reshape(-1))
     if natoms > 1:
         for axis in range(3):
@@ -91,7 +91,7 @@ def CalcLocalBondForceConstantsFromHessian(
     *,
     confId: int = -1,
     extraPairs: Any = (),
-    eigenvalueTolerance: float = 1e-6,
+    eigenvalueTolerance: float = 1e-8,
     gradientHartreePerBohr: Any = None,
     stationaryGradientThresholdHaBohr: float = 1e-3,
     imaginaryThresholdCm1: float = 10.0,
@@ -155,7 +155,12 @@ def CalcLocalBondForceConstantsFromHessian(
             f'imaginary_modes_present: {n_imaginary} mode(s) below -{imag_thr:g} cm^-1; '
             'local force constants on non-minimum structures should be interpreted with caution'
         )
-    is_stationary = (n_imaginary == 0) and (max_atom_grad is None or max_atom_grad <= grad_thr)
+    if n_imaginary > 0:
+        is_stationary: bool | None = False
+    elif max_atom_grad is None:
+        is_stationary = None
+    else:
+        is_stationary = bool(max_atom_grad <= grad_thr)
 
     # Project out unweighted rigid translations/rotations and compute exact internal pseudoinverse H_int^+.
     if natoms > 1:
@@ -229,6 +234,11 @@ def CalcLocalBondForceConstantsFromHessian(
     missing: dict[str, str] = {}
     if not bond_rows:
         missing['bonds'] = 'molecule_has_no_bonds'
+    if is_stationary is None:
+        missing['is_stationary_point'] = 'gradient_not_provided'
+        missing['max_atom_gradient_ha_bohr'] = 'gradient_not_provided'
+    elif max_atom_grad is None:
+        missing['max_atom_gradient_ha_bohr'] = 'gradient_not_provided'
 
     payload = {
         'n_bonds': len(bond_rows),
@@ -274,7 +284,7 @@ def CalcLocalBondForceConstants(
     *,
     extraPairs: Any = (),
     stepBohr: float = 0.005,
-    eigenvalueTolerance: float = 1e-6,
+    eigenvalueTolerance: float = 1e-8,
     stationaryGradientThresholdHaBohr: float = 1e-3,
     imaginaryThresholdCm1: float = 10.0,
     options: XTBOptions | None = None,

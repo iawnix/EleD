@@ -254,14 +254,15 @@ def CalcVibrationalThermochemistry(
 
     imag_freqs = [nu for nu in freqs_cm1 if nu < -imag_thr]
     n_imaginary = len(imag_freqs)
-    real_freqs = [nu for nu in freqs_cm1 if nu > 0.0]
+    min_real_freq_cm1 = 1e-8
+    real_freqs = [nu for nu in freqs_cm1 if nu > min_real_freq_cm1]
 
     warnings: list[str] = []
     if max_atom_grad > grad_thr:
         warnings.append('non_stationary_geometry_large_gradient')
     if n_imaginary > 0:
         warnings.append('imaginary_vibrational_modes_present')
-    if any(-imag_thr <= nu <= 0.0 for nu in freqs_cm1):
+    if any(-imag_thr <= nu <= min_real_freq_cm1 for nu in freqs_cm1):
         warnings.append('near_zero_or_small_negative_modes_excluded_from_vibrational_thermo')
     is_stationary = (max_atom_grad <= grad_thr) and (n_imaginary == 0)
 
@@ -279,7 +280,7 @@ def CalcVibrationalThermochemistry(
         u_rot_j = 0.0
         s_rot_j = 0.0
     elif is_linear:
-        i_lin = float(inertias_si[-1])
+        i_lin = float(0.5 * (inertias_si[1] + inertias_si[2]))
         b_cm1 = _H_SI / (8.0 * (math.pi ** 2) * _C_SI * i_lin * 100.0)
         rot_constants_cm1 = [b_cm1]
         theta_rot = (_H_SI ** 2) / (8.0 * (math.pi ** 2) * i_lin * _KB_SI)
@@ -312,10 +313,10 @@ def CalcVibrationalThermochemistry(
         x = theta_v / temp
         zpe_j += 0.5 * _R_SI * theta_v
         if x < 500.0:
-            ex = math.exp(x)
-            emx = math.exp(-x)
-            u_vib_th_j += _R_SI * theta_v / (ex - 1.0)
-            s_ho = _R_SI * (x / (ex - 1.0) - math.log(1.0 - emx))
+            exm1 = math.expm1(x)
+            one_minus_emx = -math.expm1(-x)
+            u_vib_th_j += _R_SI * theta_v / exm1
+            s_ho = _R_SI * (x / exm1 - math.log(one_minus_emx))
         else:
             s_ho = 0.0
         if sthr > 0.0:
