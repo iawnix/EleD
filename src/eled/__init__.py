@@ -19,7 +19,7 @@ from .density_descriptors import (
     CalcPiDescriptors,
     CalcShellPopulations,
 )
-from .descriptor_catalog import DescriptorCatalog, DescriptorStatus
+from .descriptor_catalog import DescriptorCatalog, DescriptorStatus, FilterDescriptors
 from .dipro import CalcElectronicCoupling, CalcElectronicCouplingFromResults
 from .electronic_descriptors import (
     CalcCM5Charges,
@@ -153,6 +153,7 @@ __all__ = [
     "ExportDescriptorReports",
     "DescriptorCatalog",
     "DescriptorStatus",
+    "FilterDescriptors",
     "CalcReactivityDescriptors",
     "RunReactivity",
     "ReactivityJob",

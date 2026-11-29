@@ -1158,10 +1158,49 @@ def CalcBondDensityTopology(
     return json.loads(json.dumps(payload, allow_nan=False))
 
 
+def _canonical_principal_frame(
+    coords: np.ndarray,
+    weights: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build a right-handed Z-weighted principal-axes frame (origin, R) with det(R)=+1.
+
+    Columns of ``R`` are the principal unit axes sorted by descending variance.
+    Combined with symmetric midpoint grid sampling, the resulting 3D grid is
+    strictly invariant under 3D translations, 3D rotations (for non-degenerate
+    principal moments), and eigenvector sign flips.
+    """
+    w = np.asarray(weights, dtype=float)
+    w_sum = float(np.sum(w))
+    origin = (w @ coords) / w_sum if w_sum > 0.0 else np.mean(coords, axis=0)
+    if len(coords) <= 1:
+        return origin, np.eye(3, dtype=float)
+    rel = coords - origin[None, :]
+    cov = (rel * w[:, None]).T @ rel
+    if float(np.trace(cov)) <= 1e-12:
+        return origin, np.eye(3, dtype=float)
+    evals, evecs = np.linalg.eigh(0.5 * (cov + cov.T))
+    order = np.argsort(evals)[::-1]
+    R = evecs[:, order].copy()
+    # Deterministic third-moment sign convention along each principal axis.
+    for k in range(2):
+        proj = rel @ R[:, k]
+        m3 = float(np.sum(w * (proj ** 3)))
+        if abs(m3) > 1e-8 and m3 < 0.0:
+            R[:, k] = -R[:, k]
+    # Enforce right-handedness (det = +1).
+    v3 = np.cross(R[:, 0], R[:, 1])
+    norm3 = float(np.linalg.norm(v3))
+    if norm3 > 1e-12:
+        R[:, 2] = v3 / norm3
+    elif np.linalg.det(R) < 0.0:
+        R[:, 2] = -R[:, 2]
+    return origin, R
+
+
 def CalcNCIDescriptors(
     mol: Any,
     *,
-    gridSpacingAngstrom: float = 0.25,
+    gridSpacingAngstrom: float = 0.15,
     paddingAngstrom: float = 1.0,
     rdgCutoff: float = 0.5,
     rhoCutoffAU: float = 0.05,
@@ -1169,10 +1208,11 @@ def CalcNCIDescriptors(
     strongAttractiveCutoffAU: float = -0.02,
     strongRepulsiveCutoffAU: float = 0.01,
     coreMaskRadiusFactor: float = 0.65,
+    alignPrincipalAxes: bool = True,
     fragmentA: Any = None,
     fragmentB: Any = None,
     occThreshold: float = 1e-7,
-    maxGridPoints: int = 250000,
+    maxGridPoints: int = 500000,
     options: XTBOptions | None = None,
 ) -> dict[str, Any]:
     """Compute quantitative NCI / Reduced Density Gradient (RDG) volumetric descriptors in one SCF.
@@ -1209,6 +1249,8 @@ def CalcNCIDescriptors(
     if rho_min >= rho_cut:
         raise ValueError('rhoMinAU must be strictly less than rhoCutoffAU')
     core_factor = _validate_nonnegative_real(coreMaskRadiusFactor, 'coreMaskRadiusFactor')
+    if not isinstance(alignPrincipalAxes, bool):
+        raise ValueError('alignPrincipalAxes must be bool')
     occ_thr = _validate_nonnegative_real(occThreshold, 'occThreshold')
     for label, val in (
         ('strongAttractiveCutoffAU', strongAttractiveCutoffAU),
@@ -1243,17 +1285,33 @@ def CalcNCIDescriptors(
         idx_b = _indices(fragmentB, natoms, 'fragmentB')
         if set(idx_a.tolist()).intersection(idx_b.tolist()):
             raise ValueError('fragmentA and fragmentB must be disjoint')
-        sub_coords = coords[np.concatenate((idx_a, idx_b))]
-        lo = np.min(sub_coords, axis=0) - padding
-        hi = np.max(sub_coords, axis=0) + padding
+        box_indices = np.concatenate((idx_a, idx_b))
         interface_cutoff = padding + 2.5
     else:
         idx_a = idx_b = None
-        lo = np.min(coords, axis=0) - padding
-        hi = np.max(coords, axis=0) + padding
+        box_indices = np.arange(natoms, dtype=int)
         interface_cutoff = None
 
-    axes = [np.arange(lo[k], hi[k] + 0.5 * spacing, spacing, dtype=float) for k in range(3)]
+    sub_coords = coords[box_indices]
+    if alignPrincipalAxes:
+        sub_weights = np.array(
+            [float(snapshot.GetAtomWithIdx(int(i)).GetAtomicNum()) for i in box_indices],
+            dtype=float,
+        )
+        frame_origin, frame_R = _canonical_principal_frame(sub_coords, sub_weights)
+        local_coords = (sub_coords - frame_origin[None, :]) @ frame_R
+    else:
+        frame_origin = np.zeros(3, dtype=float)
+        frame_R = np.eye(3, dtype=float)
+        local_coords = sub_coords
+
+    lo = np.min(local_coords, axis=0) - padding
+    hi = np.max(local_coords, axis=0) + padding
+    mid = 0.5 * (lo + hi)
+    axes = []
+    for k in range(3):
+        half_n = int(math.ceil(max(float(hi[k] - lo[k]), 0.0) / (2.0 * spacing)))
+        axes.append(mid[k] + np.arange(-half_n, half_n + 1, dtype=float) * spacing)
     n_total = int(len(axes[0]) * len(axes[1]) * len(axes[2]))
     if n_total > int(maxGridPoints):
         raise ValueError(
@@ -1261,7 +1319,8 @@ def CalcNCIDescriptors(
             'increase gridSpacingAngstrom, reduce paddingAngstrom, or raise maxGridPoints'
         )
     gx, gy, gz = np.meshgrid(axes[0], axes[1], axes[2], indexing='ij')
-    grid_pts = np.column_stack((gx.ravel(), gy.ravel(), gz.ravel()))
+    local_grid = np.column_stack((gx.ravel(), gy.ravel(), gz.ravel()))
+    grid_pts = frame_origin[None, :] + local_grid @ frame_R.T
 
     if idx_a is not None:
         d_a = np.min(np.linalg.norm(grid_pts[:, None, :] - coords[None, idx_a, :], axis=2), axis=1)
@@ -1399,6 +1458,7 @@ def CalcNCIDescriptors(
             'rdg_cutoff': rdg_cut,
             'rho_cutoff_au': rho_cut,
             'core_mask_radius_factor': core_factor,
+            'align_principal_axes': alignPrincipalAxes,
             'rho_min_au': rho_min,
             'strong_attractive_cutoff_au': att_cut,
             'strong_repulsive_cutoff_au': rep_cut,
@@ -1408,8 +1468,10 @@ def CalcNCIDescriptors(
             'conformer_id': conf_id,
         },
         'invariance': (
-            'translation invariant; Cartesian box orientation introduces finite-grid discretization '
-            'variation under arbitrary rotations that decreases with gridSpacingAngstrom'
+            'strictly 3D translation and rotation invariant (for non-degenerate principal moments) '
+            'using symmetric principal-axes grid alignment'
+            if alignPrincipalAxes
+            else 'translation invariant; axis-aligned Cartesian box has finite-grid rotation variation'
         ),
         'missing': {} if len(nci_rho) else {'nci': 'no_nci_points_under_cutoffs'},
     }

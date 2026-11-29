@@ -215,7 +215,7 @@ def test_nci_descriptors_detect_water_dimer_hbond_attraction(library):
     opts = XTBOptions(method='GFN2-xTB', xtbLibrary=library)
     nci = CalcNCIDescriptors(
         dimer,
-        gridSpacingAngstrom=0.30,
+        gridSpacingAngstrom=0.12,
         paddingAngstrom=0.8,
         fragmentA=[0, 1, 2],
         fragmentB=[3, 4, 5],

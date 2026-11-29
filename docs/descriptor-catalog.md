@@ -70,26 +70,38 @@ The stable feature groups are:
   conservation, fractional occupations and SCC diagnostics. These are workflow
   QC tools rather than a separate descriptor section.
 
-`DescriptorStatus()` exposes the maturity labels used by the project:
-`recommended` is suitable for a first validation model (including core electronic
-fields, higher-order conceptual DFT $\omega^\pm$/$S^2\Delta f$, Grimme FOD,
-real-space density/ALIE/LEA and `0.001 a.u.` isosurface geometry/surfaces,
-bond-aligned electric fields, Politzer–Murray ESP surface statistics, EPN, D4
-polarizability/C6/C8, energy decomposition, ALPB/GBSA solvation shifts, and
-harmonic thermochemistry),
-`diagnostic` marks single-point diagnostic fields (orbital indices/counts,
-Fermi levels, orbital FOD weights, and direct solvation
-polarization decomposition), and
-`exploratory` is retained for testing new hypotheses (signed
-frontier-bond overlap, π projections, local nucleophilicity proxy, orbital-weighted
-Fukui, condensed ALIE/PDOS, COOP/ECOHP/bond polarity, Pipek–Mezey LMOs,
-condensed linear response matrix $\chi_{AB}$, and CAMM
-atomic/molecular multipoles). `DescriptorCatalog()` organizes all definitions under
-14 sections: `molecular`, `atom`, `fragment`, `bond`, `density`, `reactivity`,
-`fod`, `realspace`, `local_geometry`, `esp_surface`, `localized_orbitals`,
-`properties`, `solvation`, and `thermochemistry`. Their values are still fully specified and missing values are
-explicit; the label only says whether the repository has established stable
-predictive utility for them.
+Each entry in `DescriptorCatalog()` carries explicit machine-readable metadata:
+
+- `role`: `'descriptor'` for physical/chemical descriptors vs. `'audit'` for
+  calculation bookkeeping, orbital indices, counts, and solver-convergence
+  diagnostics (`xtb_n_*`, `xtb_*_idx`, `tr_ps_e`, `n_e`, `n_err_e`,
+  `shell_err_e`, `orbital_fod_e`, `localization_functional`,
+  `initial_functional`, and per-orbital LMO details).
+- `representation`:
+  - `'scalar_invariant'` — rotation-invariant scalar descriptors ready for
+    tabular ML / QSPR;
+  - `'equivariant_tensor'` — 3D frame-dependent vectors/tensors for
+    E(3)-equivariant GNNs (`xtb_dip_*_ebohr`, `dip_ebohr`, `quad_ebohr2`,
+    `mol_quadrupole_ebohr2`, `e_vec_au`);
+  - `'pairwise_matrix'` — atom-pair or AO matrices (`density_matrix`,
+    `chi_e_per_ev`, `chi_e_per_ha`);
+  - `'variable_orbital'` — variable-length orbital/mode lists.
+
+Use `FilterDescriptors(section=..., role='descriptor', representation='scalar_invariant')`
+to retrieve a clean, audit-free feature pool for tabular models, or
+`representation='equivariant_tensor'` for 3D equivariant architectures.
+
+`DescriptorStatus()` exposes the validation tiers:
+
+- `recommended`: all verified production descriptors across all 14 catalog
+  sections (`molecular`, `atom`, `fragment`, `bond`, `density`, `reactivity`,
+  `fod`, `realspace`, `local_geometry`, `esp_surface`, `localized_orbitals`,
+  `properties`, `solvation`, and `thermochemistry`), including Tight-Binding IQA
+  energy partitioning, variational ALMO-xTB / COVP, hardened atom-level
+  Pipek–Mezey LMO descriptors, and principal-axes-aligned NCI.
+- `diagnostic`: non-descriptor audit, bookkeeping, and per-orbital inspection
+  fields (matching `FilterDescriptors(role='audit')`).
+- `exploratory`: reserved for newly proposed unverified hypotheses (currently empty).
 
 Frontier centroid separation remains a method-defined ground-state proxy and
 should not be described as an excited-state observable. GFN0 shell populations

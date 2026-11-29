@@ -207,7 +207,14 @@ def test_descriptor_catalog_and_scalar_units_are_explicit():
     status = DescriptorStatus()
     labels = [name for names in status.values() for name in names]
     assert len(labels) == len(set(labels)) and not any('/' in name for name in labels)
-    assert 'mul_ovlp_e' in status['exploratory'] and 'mul_s_e' in status['recommended']
+    assert 'mul_ovlp_e' in status['recommended'] and 'mul_s_e' in status['recommended']
+    assert status['exploratory'] == []
+    assert 'xtb_*_idx' in status['diagnostic'] and 'localization_functional' in status['diagnostic']
+    assert catalog['molecular']['xtb_*_idx']['role'] == 'audit'
+    assert catalog['molecular']['xtb_energy_ha']['role'] == 'descriptor'
+    assert catalog['molecular']['xtb_energy_ha']['representation'] == 'scalar_invariant'
+    assert catalog['atom']['dip_ebohr']['representation'] == 'equivariant_tensor'
+    assert catalog['atom']['dip_norm_debye']['representation'] == 'scalar_invariant'
     assert 'mbo' not in catalog['bond']
     assert 'eht_*' not in catalog['molecular']
     assert catalog['bond']['wbo']['unit'] == 'dimensionless'

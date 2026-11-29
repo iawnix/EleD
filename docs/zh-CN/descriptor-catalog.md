@@ -1,39 +1,37 @@
 # 描述符目录
 
 项目的机器可读目录由 `eled.DescriptorCatalog()` 提供，成熟度由
-`eled.DescriptorStatus()` 提供。公开描述符函数与类方法采用 RDKit 风格的
+`eled.DescriptorStatus()` 提供，按用途/表示形态过滤由 `eled.FilterDescriptors()` 提供。公开描述符函数与类方法采用 RDKit 风格的
 `PascalCase`（`Calc...`、`Run...`、`Calculate`、`Get*`），Python 参数与结果属性采用
 `camelCase`（`confId`、`keepOverlap`、`totalEnergyHartree`）；导出的报告/CSV 特征列名统一采用带单位后缀的小写 `snake_case`。
 
-## 推荐特征
+## 角色（`role`）与表示形态（`representation`）
 
-适合作为第一版模型输入：
+`DescriptorCatalog()` 的每一项都带有清晰的机读标签，便于下游建模流水线自动筛选：
 
-- `xtb_energy_ha`、`xtb_homo_ev`、`xtb_lumo_ev`、`xtb_gap_ev`；
-- 偶极分量和模长；
-- 原子 `q_e`、`cm5_q_e`、`wbo_sum`；`q_e` 的确切模型写入 `charge_model`，`cm5_q_e` 表示几何校正后的 CM5 电荷；
-- RDKit 键的 `wbo`；
-- Mulliken/Löwdin s/p/d 布居和 p/s 比；
-- GFN1/2 固定几何 ΔSCF 的 IP、EA、硬度、软度、Fukui 指数、Gázquez 给/受电子能力 `omega_minus_ev`/`omega_plus_ev` 及局域超软度 `s2_loc_1ev2`；
-- Grimme FOD 静态关联指数（`n_fod_e`、`fod_pop_e`、`fod_s_e`/`p`/`d`）；
-- 实空间电子密度/ALIE/LEA、`0.001 a.u.` 等值面体积/面积/球度、定向 σ/π-hole 与氢键供受体极值（`realspace`）、键中点局域电场、Cremer–Kraka 局域键力常数（`bond`）、片段 EDA/电荷转移/DIPRO 电子耦合（`fragment`）及四象限 `%Vbur`/锥体化/精确配体锥角（`local_geometry`）；
-- Politzer–Murray 表面静电势统计（`esp_surface`）与原子核静电势 `epn_au`；
-- D4 极化率/C6/C8、能量分解（`properties`）、ALPB/GBSA 隐式溶剂化位移（`solvation`）及谐振 RRHO/qRRHO 热化学（`thermochemistry`）。
+- **`role`**：
+  - `descriptor`：真正的物理/化学描述符；
+  - `audit`：非描述符的过程审计/计数/轨道索引/收敛诊断量（`xtb_n_*`、`xtb_*_idx`、`tr_ps_e`/`n_e`/`n_err_e`/`shell_err_e`、`orbital_fod_e`、`localization_functional`/`initial_functional` 及逐轨道 LMO 明细）。
+- **`representation`**：
+  - `scalar_invariant`：严格三维旋转不变的标量描述符，可直接用于表格 ML / QSPR；
+  - `equivariant_tensor`：随三维坐标系等变旋转的矢量/张量特征（`xtb_dip_*_ebohr`、`dip_ebohr`、`quad_ebohr2`、`mol_quadrupole_ebohr2`、`e_vec_au`），适用于 E(3)-等变 GNN；
+  - `pairwise_matrix`：原子对或 AO 矩阵（`density_matrix`、`chi_e_per_ev`、`chi_e_per_ha`）；
+  - `variable_orbital`：长度随分子轨道/振动模式数变化的列表。
 
-## 诊断字段
+例如：`FilterDescriptors(role="descriptor", representation="scalar_invariant")` 可一键拿到不含审计字段、不含坐标系依赖张量的纯净标量描述符池。
 
-诊断字段用于记录单点计算状态与拆解信息，不默认作为模型输入：
+## 成熟度分级（`DescriptorStatus()`）
 
-- 前线轨道索引和电子/轨道计数；
-- 费米能级、每轨道 FOD 权重与直接溶剂能/溶质极化能拆解。
+- **`recommended`（正式推荐描述符）**：覆盖全部 14 个目录区段（`molecular`、`atom`、`fragment`、`bond`、`density`、`reactivity`、`fod`、`realspace`、`local_geometry`、`esp_surface`、`localized_orbitals`、`properties`、`solvation`、`thermochemistry`）中经过物理定义、不变性与边界验证的全部正式描述符，包括：
+  - 基础电子与密度/壳层布居、$\Delta\text{SCF}$ 概念 DFT 与轨道加权 Fukui、凝聚态 ALIE/PDOS、线性响应矩阵 $\chi_{AB}$、$\pi$ 投影与多中心芳香性 MCI；
+  - 键级 WBO/COOP/ECOHP/键极性/前线键重叠/键中点电场/价电子键拓扑与局域键力常数；
+  - 精确单点紧束缚 IQA 能量分解、变分 ALMO-EDA2 与 COVP 电子流通道、固定几何片段 EDA 与 DIPRO 电子耦合；
+  - 原子级 Pipek–Mezey LMO 汇总描述符（孤对/定域键/离域计数、孤对与定域键能量、平均中心数与局域电子数）、CAMM 多极矩、EPN、D4 极化率/$C_6/C_8$、Grimme FOD 与费米化学势；
+  - 主轴对齐刚体不变三维 NCI/RDG、Politzer–Murray 表面 ESP 与 `0.001 a.u.` 等值面定向极值、ALPB/GBSA 溶剂化（含直接溶剂能与溶质极化重组能）、RRHO/qRRHO 热化学与局部几何位阻。
+- **`diagnostic`（过程审计字段）**：仅保留 `role == "audit"` 的非描述符过程审计/索引/计数项，不默认作为建模输入。
+- **`exploratory`（探索性保留槽位）**：保留用于未来新提出的未验证假设（当前为空）。
 
 构象系综统计由 `RunConformerAnalysis` 提供，单点守恒与 SCC 质量检查由 `AssessDescriptorQuality` 提供，二者作为独立分析/质控工具，不再列为描述符大类。
-
-## 探索性字段
-
-带符号的前线键重叠、π 布居、π 键级、局部亲核性代理量、轨道加权 Fukui、凝聚态 ALIE/PDOS、COOP/ECOHP/键极性、Pipek–Mezey 局域轨道（`localized_orbitals`）、独立粒子凝聚线性响应矩阵 $\chi_{AB}$ 及 CAMM 原子/分子多极矩属于探索性字段。它们定义完整，但目前尚未证明在跨骨架任务中具有稳定预测增益。
-
-`DescriptorCatalog()` 的顶层区段共 14 类：`molecular`、`atom`、`fragment`、`bond`、`density`、`reactivity`、`fod`、`realspace`、`local_geometry`、`esp_surface`、`localized_orbitals`、`properties`、`solvation` 与 `thermochemistry`。
 
 ## 单位和缺失值
 

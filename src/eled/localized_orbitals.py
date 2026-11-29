@@ -196,11 +196,21 @@ def _withheld_output(
             "atom_index": int(a),
             "n_lone_pairs": None,
             "n_localized_bonds": None,
+            "n_delocalized_orbitals": None,
             "max_lone_pair_energy_ev": None,
+            "mean_lone_pair_energy_ev": None,
+            "mean_bond_energy_ev": None,
+            "mean_lmo_centers": None,
+            "lmo_electron_sum_e": None,
             "missing": {
                 "n_lone_pairs": reason,
                 "n_localized_bonds": reason,
+                "n_delocalized_orbitals": reason,
                 "max_lone_pair_energy_ev": reason,
+                "mean_lone_pair_energy_ev": reason,
+                "mean_bond_energy_ev": reason,
+                "mean_lmo_centers": reason,
+                "lmo_electron_sum_e": reason,
             },
         }
         for a in range(natoms)
@@ -271,7 +281,12 @@ def _lmo_units() -> dict[str, str]:
         "centroid_a": "Angstrom",
         "n_lone_pairs": "count",
         "n_localized_bonds": "count",
+        "n_delocalized_orbitals": "count",
         "max_lone_pair_energy_ev": "eV",
+        "mean_lone_pair_energy_ev": "eV",
+        "mean_bond_energy_ev": "eV",
+        "mean_lmo_centers": "dimensionless",
+        "lmo_electron_sum_e": "e",
     }
 
 
@@ -397,32 +412,65 @@ def CalcLocalizedOrbitals(
         orbitals.append({"lmo_index": idx, **row})
 
     lp_energies: list[list[float]] = [[] for _ in range(natoms)]
-    bond_counts = [0 for _ in range(natoms)]
+    bond_energies: list[list[float]] = [[] for _ in range(natoms)]
+    deloc_counts = [0 for _ in range(natoms)]
+    pop_sums = np.zeros(natoms, dtype=float)
+    weighted_centers = np.zeros(natoms, dtype=float)
     for row in orbitals:
+        pops = np.asarray(row["atom_populations"], dtype=float)
+        pos_pops = np.maximum(pops, 0.0)
+        pop_sums += pops
+        weighted_centers += pos_pops * float(row["n_centers"])
         if row["kind"] == "lone_pair":
             owner = row["dominant_atoms"][0]
             lp_energies[owner].append(row["lmo_energy_ev"])
         elif row["kind"] == "bond":
             for atom_idx in row["dominant_atoms"]:
-                bond_counts[atom_idx] += 1
+                bond_energies[atom_idx].append(row["lmo_energy_ev"])
+        else:
+            for atom_idx in row["dominant_atoms"]:
+                deloc_counts[atom_idx] += 1
 
     atoms = []
     missing_atoms: dict[str, dict[str, str]] = {}
+    pos_pop_totals = np.sum(
+        np.maximum(np.asarray([row["atom_populations"] for row in orbitals], dtype=float), 0.0),
+        axis=0,
+    )
     for a in range(natoms):
         lps = lp_energies[a]
+        bnds = bond_energies[a]
         row_missing: dict[str, str] = {}
         if lps:
-            max_lp_e = float(max(lps))
+            max_lp_e: float | None = float(max(lps))
+            mean_lp_e: float | None = float(np.mean(lps))
         else:
             max_lp_e = None
+            mean_lp_e = None
             row_missing["max_lone_pair_energy_ev"] = "no_lone_pairs_on_atom"
+            row_missing["mean_lone_pair_energy_ev"] = "no_lone_pairs_on_atom"
+        if bnds:
+            mean_bnd_e: float | None = float(np.mean(bnds))
+        else:
+            mean_bnd_e = None
+            row_missing["mean_bond_energy_ev"] = "no_localized_bonds_on_atom"
+        if pos_pop_totals[a] > 1e-12:
+            mean_centers_a: float | None = float(weighted_centers[a] / pos_pop_totals[a])
+        else:
+            mean_centers_a = None
+            row_missing["mean_lmo_centers"] = "no_occupied_lmo_population_on_atom"
         if row_missing:
             missing_atoms[str(a)] = dict(row_missing)
         atoms.append({
             "atom_index": int(a),
             "n_lone_pairs": int(len(lps)),
-            "n_localized_bonds": int(bond_counts[a]),
+            "n_localized_bonds": int(len(bnds)),
+            "n_delocalized_orbitals": int(deloc_counts[a]),
             "max_lone_pair_energy_ev": max_lp_e,
+            "mean_lone_pair_energy_ev": mean_lp_e,
+            "mean_bond_energy_ev": mean_bnd_e,
+            "mean_lmo_centers": mean_centers_a,
+            "lmo_electron_sum_e": float(2.0 * pop_sums[a]),
             "missing": row_missing,
         })
 

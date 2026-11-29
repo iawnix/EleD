@@ -111,7 +111,7 @@ _CATALOG = {
         'lea_min_ev / lea_max_ev / lea_mean_ev / lea_sigma2_ev2 / lea_pi_ev': {'definition': 'area-weighted molecular and per-atom surface LEA statistics on a vdW or 0.001 a.u. density isosurface grid', 'unit': 'eV (and eV^2 for sigma2)', 'invariance': 'same as surface ALIE statistics', 'requires': 'sampled real-space properties with virtual orbitals and virtual density > densityCutoffAU', 'missing': 'None with virtual_density_below_cutoff or no_surface_points_assigned'},
         'volume_a3 / volume_bohr3 / area_a2 / area_bohr2 / sphericity': {'definition': 'molecular volume, surface area and sphericity of the exact electron-density isosurface (default 0.001 e/Bohr^3) computed via Voronoi-partitioned batched radial bisection in one xTB SCF', 'unit': 'Angstrom^3 / Bohr^3 / Angstrom^2 / Bohr^2 / dimensionless', 'invariance': 'translation invariant and rotation invariant up to finite Fibonacci angular mesh discretization', 'requires': 'libxtb realspace extension ABI v1 (and ESP ABI v1 when includeESP=True)', 'missing': 'raises ValueError if isovalue cannot be bracketed'},
         'v_sigma_max_au / v_hbd_max_au / v_hba_min_au / v_pi_max_au': {'definition': 'directed electrostatic potential extrema on the exact 0.001 a.u. density isosurface for halogen sigma-holes, polar X-H hydrogen-bond donors, heteroatom acceptors, and aromatic ring pi-holes (with *_kcalmol counterparts)', 'unit': 'Hartree/e (and kcal/(mol*e))', 'invariance': 'v_sigma_axis, v_hbd and v_pi_max are strictly rigid-motion invariant; v_hba_min and cone maxima are invariant up to angular discretization', 'requires': 'libxtb realspace ABI + ESP ABI v1', 'missing': 'None with no_sigma_hole_sites / no_hbd_sites / no_hba_sites / no_pi_hole_rings when absent'},
-        'nci_attractive / nci_vdw / nci_repulsive': {'definition': 'volumetric NCI/RDG descriptors (volume_a3, volume_bohr3, rho_integral_e, sign_lambda2_rho min/max/mean) partitioned into attractive, van der Waals, and steric repulsion regimes', 'unit': 'Angstrom^3, Bohr^3, e, e/Bohr^3', 'invariance': 'translation invariant; finite Cartesian grid discretization under arbitrary rotations', 'requires': 'libxtb realspace ABI v2', 'missing': 'sign_lambda2_rho stats are None with no_*_nci_points when a regime is empty'},
+        'nci_attractive / nci_vdw / nci_repulsive': {'definition': 'volumetric NCI/RDG descriptors (volume_a3, volume_bohr3, rho_integral_e, sign_lambda2_rho min/max/mean) partitioned into attractive, van der Waals, and steric repulsion regimes on a canonical principal-axes aligned grid', 'unit': 'Angstrom^3, Bohr^3, e, e/Bohr^3', 'invariance': 'strictly 3D translation and rotation invariant (for non-degenerate principal moments) when alignPrincipalAxes=True', 'requires': 'libxtb realspace ABI v2', 'missing': 'sign_lambda2_rho stats are None with no_*_nci_points when a regime is empty'},
     },
     'local_geometry': {
         'l_a / b1_a / b5_a': {'definition': 'Sterimol axial extent plus recorded correction and minimum/maximum transverse sphere-envelope support', 'unit': 'angstrom', 'invariance': 'rigid-motion invariant up to the reported B1 angular error bound', 'requires': '3D conformer, directed bonded axis, selected atoms and radii', 'missing': 'invalid axis or radii raise ValueError'},
@@ -136,9 +136,9 @@ _CATALOG = {
         'sigma2_au2': {'definition': 'per-atom weighted population variance (ddof=0) of surface ESP around atom v_mean', 'unit': '(Hartree/e)^2 (optional sigma2_kcalmol2)', 'invariance': 'same as v_mean_au; preserves RDKit atom ordering', 'requires': 'sampled surface ESP with assigned atom points', 'missing': 'None with no_surface_points_assigned or zero_surface_weight_assigned for buried atoms'},
     },
     'localized_orbitals': {
-        'localization_functional / initial_functional': {'definition': 'Pipek-Mezey localization functional sum_i sum_A (Q^A_{ii})^2 after and before 2x2 Jacobi unitary rotation', 'unit': 'dimensionless', 'invariance': 'AO permutation, MO phase, degenerate occupied rotation and rigid-motion invariant', 'requires': 'closed-shell integer-occupied retained basis (keepOverlap=True)', 'missing': 'None when withheld for open-shell, unknown spin, fractional occupation or empty occupied subspace'},
+        'localization_functional / initial_functional': {'definition': 'Pipek-Mezey localization functional sum_i sum_A (Q^A_{ii})^2 after and before 2x2 Jacobi unitary rotation (solver convergence audit)', 'unit': 'dimensionless', 'invariance': 'AO permutation, MO phase, degenerate occupied rotation and rigid-motion invariant', 'requires': 'closed-shell integer-occupied retained basis (keepOverlap=True)', 'missing': 'None when withheld for open-shell, unknown spin, fractional occupation or empty occupied subspace'},
         'lmo_energy_ev / n_centers / kind': {'definition': 'rotated Fock diagonal energy U^T diag(eps) U, inverse participation center count 1/sum_A q_A^2, and lone_pair/bond/delocalized classification per LMO', 'unit': 'eV / dimensionless / category', 'invariance': 'same as localization_functional', 'requires': 'converged or completed Pipek-Mezey localization', 'missing': 'empty orbitals list when withheld'},
-        'n_lone_pairs / n_localized_bonds / max_lone_pair_energy_ev': {'definition': 'per-atom Pipek-Mezey lone-pair count, localized-bond count and highest lone-pair energy', 'unit': 'count / count / eV', 'invariance': 'rigid-motion invariant; preserves RDKit atom ordering', 'requires': 'completed Pipek-Mezey localization', 'missing': 'max_lone_pair_energy_ev is None with no_lone_pairs_on_atom when n_lone_pairs == 0'},
+        'n_lone_pairs / n_localized_bonds / n_delocalized_orbitals / max_lone_pair_energy_ev / mean_lone_pair_energy_ev / mean_bond_energy_ev / mean_lmo_centers / lmo_electron_sum_e': {'definition': 'per-atom Pipek-Mezey lone-pair/bond/delocalized counts, highest and mean lone-pair energy, mean localized-bond energy, population-weighted average LMO center count, and localized valence electron sum', 'unit': 'count / count / count / eV / eV / eV / dimensionless / e', 'invariance': 'rigid-motion invariant; preserves RDKit atom ordering', 'requires': 'completed Pipek-Mezey localization', 'missing': 'lone-pair/bond energies are None with explicit reason when count == 0'},
     },
     'properties': {
         'e_elec_ha / e_rep_ha / e_es_ha / e_aes_ha / e_axc_ha / e_disp_ha / e_xb_ha': {'definition': 'xTB energy decomposition components from libxtb extended properties ABI v1', 'unit': 'Hartree', 'invariance': 'rigid-motion and atom-permutation invariant', 'requires': 'libxtb extended properties ABI v1', 'missing': 'None with method-specific reason (e.g. e_aes/e_axc unavailable for GFN0/1; e_xb unavailable for GFN2)'},
@@ -159,13 +159,62 @@ _CATALOG = {
     },
 }
 
+_AUDIT_FIELDS = frozenset({
+    'xtb_n_*', 'xtb_*_idx',
+    'orbital_fod_e',
+    'localization_functional', 'initial_functional',
+    'lmo_energy_ev', 'n_centers', 'kind',
+    'tr_ps_e', 'n_e', 'n_err_e', 'shell_err_e',
+})
+
+_EQUIVARIANT_TENSOR_FIELDS = frozenset({
+    'xtb_dip_*_ebohr',
+    'dip_ebohr',
+    'quad_ebohr2',
+    'mol_quadrupole_ebohr2',
+    'e_vec_au',
+})
+
+_PAIRWISE_MATRIX_FIELDS = frozenset({
+    'density_matrix',
+    'chi_e_per_ev',
+    'chi_e_per_ha',
+})
+
+_VARIABLE_ORBITAL_FIELDS = frozenset({
+    'orbital_fod_e',
+    'lmo_energy_ev',
+    'n_centers',
+    'kind',
+    'frequencies_cm1',
+    'ir_intensities_km_mol',
+    'homo_*',
+    'lumo_*',
+})
+
+
+def _field_role(name: str) -> str:
+    return 'audit' if name in _AUDIT_FIELDS else 'descriptor'
+
+
+def _field_representation(name: str) -> str:
+    if name in _EQUIVARIANT_TENSOR_FIELDS:
+        return 'equivariant_tensor'
+    if name in _PAIRWISE_MATRIX_FIELDS:
+        return 'pairwise_matrix'
+    if name in _VARIABLE_ORBITAL_FIELDS:
+        return 'variable_orbital'
+    return 'scalar_invariant'
+
+
 _STATUS = {
     'recommended': {
         'xtb_energy_ha', 'xtb_homo_ev', 'xtb_lumo_ev', 'xtb_gap_ev',
-        'xtb_dip_debye', 'xtb_dip_*_ebohr', 'xtb_q_*_e', 'xtb_wbo_sum',
-        'q_e', 'wbo_sum', 'wbo',
+        'xtb_dip_debye', 'xtb_dip_*_ebohr', 'xtb_q_*_e', 'xtb_cm5_q_*_e', 'xtb_wbo_sum',
+        'q_e', 'cm5_q_e', 'wbo_sum', 'wbo',
         'mul_s_e', 'mul_p_e', 'mul_d_e', 'mul_qrec_e', 'mul_ps',
         'low_s_e', 'low_p_e', 'low_d_e', 'low_qrec_e', 'low_ps',
+        'mul_ovlp_e', 'pi_n_e', 'pi_q_e', 'pi_bo', 'mci', 'n_loc_1ev',
         'f_plus/f_minus/f_radical/dual', 's_loc_1ev',
         'omega_loc_ev',
         'ip_v_ev', 'ea_v_ev', 'mu_ev',
@@ -173,7 +222,27 @@ _STATUS = {
         'omega_minus_ev / omega_plus_ev',
         'omega_minus_loc_ev / omega_plus_loc_ev / delta_omega_loc_ev',
         's2_loc_1ev2',
+        'f_w_plus/f_w_minus/f_w_radical/dual_w', 'mu_orb_ev',
+        'occ_n_e / vir_n', 'occ_e_mean_ev / vir_e_mean_ev',
+        'occ_e_frontier_ev / vir_e_frontier_ev',
+        'pdos_homo_win_e / pdos_lumo_win',
+        'coop_e', 'ecohp_ev',
+        'delta_q_e / signed_delta_q_e / q_prod_e2',
+        'delta_cm5_q_e / signed_delta_cm5_q_e / cm5_q_prod_e2',
+        'n_lone_pairs / n_localized_bonds / n_delocalized_orbitals',
+        'max_lone_pair_energy_ev / mean_lone_pair_energy_ev / mean_bond_energy_ev',
+        'mean_lmo_centers / lmo_electron_sum_e',
+        'dip_ebohr / dip_norm_ebohr / dip_norm_debye',
+        'quad_ebohr2 / quad_frobenius_ebohr2 / quad_anisotropy_ebohr2',
+        'mol_quadrupole_ebohr2 / mol_quadrupole_frobenius_ebohr2 / mol_quadrupole_anisotropy_ebohr2',
+        'chi_e_per_ev / chi_e_per_ha',
+        'chi_diag_e_per_ev / neg_chi_diag_e_per_ev / nonlocal_coupling_e_per_ev',
+        'coop_inter_e / ecohp_inter_ev / chi_inter_e_per_ev',
+        'rho_au / laplacian_au / tau_au / elf / lol / rdg / ellipticity',
+        'nci_attractive / nci_vdw / nci_repulsive',
         'n_fod_e', 'fod_pop_e / fod_s_e / fod_p_e / fod_d_e',
+        'fod_fermi_alpha_ev / fod_fermi_beta_ev',
+        'fermi_alpha_ha / fermi_beta_ha / fermi_alpha_ev / fermi_beta_ev',
         'density_au / vir_density_au', 'alie_ev / lea_ev',
         'alie_min_ev / alie_max_ev / alie_mean_ev / alie_sigma2_ev2 / alie_pi_ev',
         'lea_min_ev / lea_max_ev / lea_mean_ev / lea_sigma2_ev2 / lea_pi_ev',
@@ -197,6 +266,7 @@ _STATUS = {
         'alpha_bohr3 / alpha_angstrom3', 'c6_aa_ha_bohr6',
         'e_elec_ha / e_rep_ha / e_es_ha / e_aes_ha / e_axc_ha / e_disp_ha / e_xb_ha',
         'g_solv_ha / g_born_ha / g_sasa_ha / g_hb_ha / g_shift_ha',
+        'g_solv_direct_ha / solute_polarization_energy_ha',
         'delta_g_solv_ha / delta_g_solv_kcalmol',
         'delta_dipole_debye / delta_homo_ev / delta_lumo_ev / delta_gap_ev',
         'solv_delta_q_e / solv_delta_cm5_q_e',
@@ -205,32 +275,12 @@ _STATUS = {
     },
     'diagnostic': {
         'xtb_n_*', 'xtb_*_idx',
-        'fermi_alpha_ha / fermi_beta_ha / fermi_alpha_ev / fermi_beta_ev',
-        'fod_fermi_alpha_ev / fod_fermi_beta_ev', 'orbital_fod_e',
-        'g_solv_direct_ha / solute_polarization_energy_ha',
-    },
-    'exploratory': {
-        'mul_ovlp_e', 'pi_n_e',
-        'pi_q_e', 'pi_bo', 'mci', 'n_loc_1ev',
-        'f_w_plus/f_w_minus/f_w_radical/dual_w', 'mu_orb_ev',
-        'occ_n_e / vir_n', 'occ_e_mean_ev / vir_e_mean_ev',
-        'occ_e_frontier_ev / vir_e_frontier_ev',
-        'pdos_homo_win_e / pdos_lumo_win',
-        'coop_e', 'ecohp_ev',
-        'delta_q_e / signed_delta_q_e / q_prod_e2',
-        'delta_cm5_q_e / signed_delta_cm5_q_e / cm5_q_prod_e2',
+        'orbital_fod_e',
         'localization_functional / initial_functional',
         'lmo_energy_ev / n_centers / kind',
-        'n_lone_pairs / n_localized_bonds / max_lone_pair_energy_ev',
-        'dip_ebohr / dip_norm_ebohr / dip_norm_debye',
-        'quad_ebohr2 / quad_frobenius_ebohr2 / quad_anisotropy_ebohr2',
-        'mol_quadrupole_ebohr2 / mol_quadrupole_frobenius_ebohr2 / mol_quadrupole_anisotropy_ebohr2',
-        'chi_e_per_ev / chi_e_per_ha',
-        'chi_diag_e_per_ev / neg_chi_diag_e_per_ev / nonlocal_coupling_e_per_ev',
-        'coop_inter_e / ecohp_inter_ev / chi_inter_e_per_ev',
-        'rho_au / laplacian_au / tau_au / elf / lol / rdg / ellipticity',
-        'nci_attractive / nci_vdw / nci_repulsive',
+        'tr_ps_e / n_e / n_err_e / shell_err_e',
     },
+    'exploratory': set(),
 }
 
 
@@ -292,7 +342,12 @@ def _exact_catalog():
             for name, unit in zip(names, units):
                 if name in exact:
                     raise RuntimeError(f'duplicate catalog field {section}.{name}')
-                exact[name] = {**deepcopy(entry), 'unit': unit}
+                exact[name] = {
+                    **deepcopy(entry),
+                    'unit': unit,
+                    'role': _field_role(name),
+                    'representation': _field_representation(name),
+                }
     atom = catalog['atom']
     for prefix in ('mul', 'low'):
         grouped = atom.pop(f'{prefix}_*_e')
@@ -319,3 +374,66 @@ def DescriptorStatus():
                 raise RuntimeError(f'{name} is listed as both {seen[name]} and {label}')
             seen[name] = label
     return status
+
+
+def FilterDescriptors(
+    *,
+    section=None,
+    role='descriptor',
+    representation=None,
+    status=None,
+):
+    """Filter canonical catalog entries by section, role, representation, and maturity status.
+
+    Parameters
+    ----------
+    section:
+        Optional section name (e.g. ``'atom'``, ``'bond'``, ``'fragment'``) or
+        sequence of section names. ``None`` searches all sections.
+    role:
+        ``'descriptor'`` (default — excludes pure audit/bookkeeping fields),
+        ``'audit'``, or ``None`` (keep both).
+    representation:
+        Optional representation filter: ``'scalar_invariant'`` (tabular ML),
+        ``'equivariant_tensor'`` (3D E(3)-equivariant GNNs),
+        ``'pairwise_matrix'``, ``'variable_orbital'``, or ``None``.
+    status:
+        Optional maturity filter from :func:`DescriptorStatus`: ``'recommended'``,
+        ``'diagnostic'``, ``'exploratory'``, or ``None``.
+    """
+    valid_roles = {None, 'descriptor', 'audit'}
+    valid_reps = {None, 'scalar_invariant', 'equivariant_tensor', 'pairwise_matrix', 'variable_orbital'}
+    valid_status = {None, 'recommended', 'diagnostic', 'exploratory'}
+    if role not in valid_roles:
+        raise ValueError(f'role must be one of {sorted(v for v in valid_roles if v)} or None')
+    if representation not in valid_reps:
+        raise ValueError(f'representation must be one of {sorted(v for v in valid_reps if v)} or None')
+    if status not in valid_status:
+        raise ValueError(f'status must be one of {sorted(v for v in valid_status if v)} or None')
+    catalog = _exact_catalog()
+    if section is None:
+        sections = list(catalog)
+    elif isinstance(section, str):
+        if section not in catalog:
+            raise ValueError(f'unknown catalog section {section!r}')
+        sections = [section]
+    else:
+        sections = list(section)
+        for sec in sections:
+            if sec not in catalog:
+                raise ValueError(f'unknown catalog section {sec!r}')
+    allowed_names = set(DescriptorStatus()[status]) if status is not None else None
+    out = {}
+    for sec in sections:
+        matched = {}
+        for name, meta in catalog[sec].items():
+            if role is not None and meta['role'] != role:
+                continue
+            if representation is not None and meta['representation'] != representation:
+                continue
+            if allowed_names is not None and name not in allowed_names:
+                continue
+            matched[name] = meta
+        if matched:
+            out[sec] = matched
+    return out

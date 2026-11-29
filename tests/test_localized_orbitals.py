@@ -126,7 +126,9 @@ def test_pipek_mezey_delocalized_pair_recovers_exact_localized_lone_pairs(scheme
         assert a["n_lone_pairs"] == 1
         assert a["n_localized_bonds"] == 0
         assert a["max_lone_pair_energy_ev"] == pytest.approx(-10.0, abs=1e-10)
-        assert a["missing"] == {}
+        assert a["mean_lone_pair_energy_ev"] == pytest.approx(-10.0, abs=1e-10)
+        assert a["mean_bond_energy_ev"] is None
+        assert a["missing"] == {"mean_bond_energy_ev": "no_localized_bonds_on_atom"}
 
 
 def test_single_occupied_bond_orbital_and_nonorthogonal_basis():
