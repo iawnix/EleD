@@ -51,7 +51,7 @@ $$\sum_{I=1}^K E_{\text{intra}}(I) + \sum_{1 \le I < J \le K} E_{\text{inter}}(I
 - **Zero electrostatic double counting**: `e_h0` uses the bare extended-Hückel Hamiltonian $H^{(0)}$, not the SCC Fock eigenvalues $\sum_i f_i \varepsilon_i$, so `e_h0 + e_es + e_aes + ...` reproduces `totalEnergyHartree` to machine precision ($\sim 10^{-14}$ Ha).
 - **Hilbert-space basis dependence**: `e_h0` is a Mulliken-type AO-block trace $\text{Tr}_{AB}(P H^{(0)})$, which is strictly invariant under 3D rigid rotations/translations, MO phase, and degenerate rotations, and equivariant under atom permutations.
 - **Many-body environment dependence**: GFN2 3-body ATM dispersion (`e_disp_3b`) and ALPB/GBSA Born radii depend on the whole molecular geometry; their per-fragment sums represent effective atomic shares in the molecular environment.
-- **Comparison with `CalcFragmentInteraction`**: `CalcFragmentInteraction` computes supermolecular energy differences $X(AB) - X(A) - X(B)$ across three calculations (intended for noncovalent complexes); `CalcFragmentEnergyPartition` partitions a single calculation's total energy into exact intra-fragment and inter-fragment shared blocks (works seamlessly across covalent bonds).
+- **Comparison with `CalcFragmentInteraction` and `CalcALMOEDA`**: `CalcFragmentInteraction` computes supermolecular energy differences $X(AB) - X(A) - X(B)$ across three calculations; [`CalcALMOEDA`](almo-eda.md) adds variational block-localized Frozen/Polarization/Charge-Transfer EDA for noncovalent complexes; `CalcFragmentEnergyPartition` partitions a single calculation's total energy into exact intra-fragment and inter-fragment shared blocks (works seamlessly across covalent bonds).
 
 ## Example
 

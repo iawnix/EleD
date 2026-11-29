@@ -1,0 +1,427 @@
+diff --git a/include/xtb.h b/include/xtb.h
+index 17d9ad4..5bb5823 100644
+--- a/include/xtb.h
++++ b/include/xtb.h
+@@ -459,6 +459,27 @@ extern XTB_API_ENTRY int XTB_API_CALL xtb_rdkit_getEnergyPartition(
+     int atom_capacity, double* atomic_vectors,
+     int global_capacity, double* global_scalars);
+ 
++/* EleD ALMO-EDA density/Fock evaluation ABI v1; upstream API version remains
++ * unchanged. Opt-in per results object via xtb_rdkit_setKeepALMO(env, res, 1).
++ * Populated on every successful nonperiodic GFN1/2 singlepoint when requested;
++ * copyResults deep-copies. Every singlepoint attempt, Hessian or CPCM-X call
++ * invalidates old snapshots.
++ * xtb_rdkit_evalDensityFock evaluates the exact GFN1/2 energy functional E[P],
++ * Fock matrix F[P] = dE_el/dP (Hartree, symmetric [nao][nao]), and Mulliken SCC
++ * atomic charges q[P] ([natoms]) for an arbitrary symmetric AO density matrix P.
++ * energies_out[9] (Hartree):
++ *   [0] e_h0, [1] e_es, [2] e_aes, [3] e_axc, [4] e_disp_2b, [5] g_solv,
++ *   [6] e_el_total, [7] e_const (ep + exb + embd [+ ed_d3 for GFN1]),
++ *   [8] e_total (e_el_total + e_const).
++ * Returns 1 on success and 0 on error (buffers untouched).
++ */
++extern XTB_API_ENTRY int XTB_API_CALL xtb_rdkit_getALMOAPIVersion(void);
++extern XTB_API_ENTRY void XTB_API_CALL xtb_rdkit_setKeepALMO(
++    xtb_TEnvironment, xtb_TResults, int);
++extern XTB_API_ENTRY int XTB_API_CALL xtb_rdkit_evalDensityFock(
++    xtb_TEnvironment, xtb_TResults, int nao, const double* density_matrix,
++    double* energies_out, double* fock_matrix_out, double* charges_out);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/api/interface.f90 b/src/api/interface.f90
+index 2573df5..fba73ff 100644
+--- a/src/api/interface.f90
++++ b/src/api/interface.f90
+@@ -63,6 +63,7 @@ subroutine singlepoint_api(venv, vmol, vcalc, vres) &
+          if (allocated(res%esp)) deallocate(res%esp)
+          if (allocated(res%props)) deallocate(res%props)
+          if (allocated(res%epart)) deallocate(res%epart)
++         if (allocated(res%almo)) deallocate(res%almo)
+          if (allocated(res%solvation_energy)) deallocate(res%solvation_energy)
+          res%rdkit_scf_iterations = -1
+          res%rdkit_scf_values = -1.0_wp
+@@ -148,6 +149,7 @@ subroutine singlepoint_api(venv, vmol, vcalc, vres) &
+ 
+       res%chk%wfn%rdkit_keep_basis = res%rdkit_keep_basis
+       res%chk%wfn%rdkit_keep_epart = res%rdkit_keep_epart .and. .not.any(mol%ptr%pbc)
++      res%chk%wfn%rdkit_keep_almo = res%rdkit_keep_almo .and. .not.any(mol%ptr%pbc)
+       ! singlepoint calculation
+       call calc%ptr%singlepoint(env%ptr, mol%ptr, res%chk, env%verbosity, .true., &
+          & res%energy, res%gradient, res%sigma, res%egap, spRes)
+@@ -263,6 +265,9 @@ subroutine singlepoint_api(venv, vmol, vcalc, vres) &
+                res%epart%atomic_vectors = spRes%rdkit_epart_atoms
+                res%epart%global_scalars = spRes%rdkit_epart_globals
+             end if
++            if (allocated(spRes%rdkit_almo)) then
++               allocate(res%almo, source=spRes%rdkit_almo)
++            end if
+          end if
+       end select
+ 
+@@ -315,12 +320,14 @@ subroutine cpcmx_calc_api(venv, vmol, vcalc, vres) &
+          if (allocated(res%esp)) deallocate(res%esp)
+          if (allocated(res%props)) deallocate(res%props)
+          if (allocated(res%epart)) deallocate(res%epart)
++         if (allocated(res%almo)) deallocate(res%almo)
+          res%rdkit_scf_iterations = -1
+          res%rdkit_scf_values = -1.0_wp
+          if (allocated(res%chk)) then
+             call res%chk%wfn%clear_basis
+             res%chk%wfn%rdkit_keep_basis = .false.
+             res%chk%wfn%rdkit_keep_epart = .false.
++            res%chk%wfn%rdkit_keep_almo = .false.
+          end if
+       end if
+ 
+@@ -493,12 +500,14 @@ subroutine hessian_api(venv, vmol, vcalc, vres, c_hess, &
+          if (allocated(res%esp)) deallocate(res%esp)
+          if (allocated(res%props)) deallocate(res%props)
+          if (allocated(res%epart)) deallocate(res%epart)
++         if (allocated(res%almo)) deallocate(res%almo)
+          res%rdkit_scf_iterations = -1
+          res%rdkit_scf_values = -1.0_wp
+          if (allocated(res%chk)) then
+             call res%chk%wfn%clear_basis
+             res%chk%wfn%rdkit_keep_basis = .false.
+             res%chk%wfn%rdkit_keep_epart = .false.
++            res%chk%wfn%rdkit_keep_almo = .false.
+          end if
+       end if
+ 
+diff --git a/src/api/results.f90 b/src/api/results.f90
+index e1a4d3d..35e8745 100644
+--- a/src/api/results.f90
++++ b/src/api/results.f90
+@@ -24,7 +24,13 @@ module xtb_api_results
+    use xtb_api_utils
+    use xtb_type_basisset, only: TBasisset
+    use xtb_dtrafo, only: sao2cao
+-   use xtb_mctc_blas, only: blas_gemm
++   use xtb_mctc_blas, only: blas_gemm, blas_symv, blas_dot, mctc_symv, mctc_dot
++   use xtb_type_data, only: AlmoContext
++   use xtb_xtb_data, only: TMultipoleData
++   use xtb_type_dispersionmodel, only: TDispersionModel
++   use xtb_scc_core, only: mpopsh, qsh2qat
++   use xtb_aespot, only: mmompop, aniso_electro, setvsdq
++   use xtb_disp_dftd4, only: edisp_scc, disppot
+    use esp, only: esp_points, esp_nuclear
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    use xtb_type_restart
+@@ -38,6 +44,7 @@ module xtb_api_results
+       & rdkit_get_polarizability, rdkit_get_multipoles, rdkit_get_nuclear_esp
+    public :: rdkit_realspace_version, rdkit_eval_realspace, rdkit_eval_realspace_derivs
+    public :: rdkit_epart_version, rdkit_keep_epart, rdkit_get_epart
++   public :: rdkit_almo_version, rdkit_keep_almo, rdkit_eval_density_fock
+    public :: EnergyPartitionResult
+    public :: PropsResult
+    public :: VResults
+@@ -84,9 +91,11 @@ module xtb_api_results
+       logical :: rdkit_keep_basis = .false.
+       logical :: rdkit_keep_esp = .false.
+       logical :: rdkit_keep_epart = .false.
++      logical :: rdkit_keep_almo = .false.
+       type(ESPResult), allocatable :: esp
+       type(PropsResult), allocatable :: props
+       type(EnergyPartitionResult), allocatable :: epart
++      type(AlmoContext), allocatable :: almo
+       integer :: rdkit_scf_iterations = -1
+       real(wp) :: rdkit_scf_values(4) = -1.0_wp
+       type(TRestart), allocatable :: chk
+@@ -1571,4 +1580,160 @@ function rdkit_get_epart(venv, vres, natoms, flags_ptr, &
+    ok = 1
+ end function
+ 
++! ALMO-EDA density-functional / Fock evaluation ABI v1 (GFN1/GFN2, non-PBC).
++function rdkit_almo_version() result(version) bind(C, name="xtb_rdkit_getALMOAPIVersion")
++   integer(c_int) :: version
++   version = 1
++end function
++
++subroutine rdkit_keep_almo(venv, vres, flag) bind(C, name="xtb_rdkit_setKeepALMO")
++   type(c_ptr), value :: venv, vres
++   integer(c_int), value :: flag
++   type(VResults), pointer :: res
++   if (.not.c_associated(venv) .or. .not.c_associated(vres)) return
++   call c_f_pointer(vres, res)
++   res%rdkit_keep_almo = (flag /= 0)
++   if (.not.res%rdkit_keep_almo) then
++      if (allocated(res%almo)) deallocate(res%almo)
++   end if
++end subroutine
++
++function rdkit_eval_density_fock(venv, vres, nao, p_ptr, energies_ptr, fock_ptr, charges_ptr) &
++      & result(ok) bind(C, name="xtb_rdkit_evalDensityFock")
++   type(c_ptr), value :: venv, vres, p_ptr, energies_ptr, fock_ptr, charges_ptr
++   integer(c_int), value :: nao
++   integer(c_int) :: ok
++   type(VResults), pointer :: res
++   real(c_double), pointer :: p_in(:, :), e_out(:), f_out(:), q_out(:)
++   real(wp), allocatable :: p_mat(:, :), f_mat(:, :)
++   real(wp), allocatable :: qsh(:), qat(:), atomicShift(:), shellShift(:)
++   real(wp), allocatable :: dipm(:, :), qp(:, :), vs(:), vd(:, :), vq(:, :)
++   real(wp), allocatable :: cm5(:), sshift(:)
++   type(TMultipoleData) :: aes_tmp
++   type(TDispersionModel) :: dispm_tmp
++   real(wp) :: e_vec(9), h_sum, e_h0, e_es, e_aes, e_axc, e_disp_2b, g_solv, e_el, fval
++   integer :: nat, nsh, i, j, k, ishell, jshell, iat, jat
++
++   ok = 0
++   if (.not.c_associated(venv) .or. .not.c_associated(vres)) return
++   if (nao <= 0) return
++   if (.not.c_associated(p_ptr) .or. .not.c_associated(energies_ptr) .or. &
++       & .not.c_associated(fock_ptr) .or. .not.c_associated(charges_ptr)) return
++
++   call c_f_pointer(vres, res)
++   if (.not.allocated(res%almo)) return
++   if (res%almo%nao /= nao .or. res%almo%natoms <= 0 .or. res%almo%nshell <= 0) return
++
++   call c_f_pointer(p_ptr, p_in, [nao, nao])
++   if (.not.all(ieee_is_finite(p_in))) return
++
++   associate(ctx => res%almo)
++      nat = ctx%natoms
++      nsh = ctx%nshell
++      allocate(p_mat(nao, nao), f_mat(nao, nao), source=0.0_wp)
++      allocate(qsh(nsh), qat(nat), atomicShift(nat), shellShift(nsh), source=0.0_wp)
++
++      p_mat = 0.5_wp * (p_in + transpose(p_in))
++
++      call mpopsh(nat, nao, nsh, ctx%ao2sh, ctx%S, p_mat, qsh)
++      qsh = ctx%zsh - qsh
++      call qsh2qat(ctx%ash, qsh, qat)
++
++      k = 0
++      h_sum = 0.0_wp
++      do i = 1, nao
++         do j = 1, i - 1
++            k = k + 1
++            h_sum = h_sum + p_mat(j, i) * ctx%H0(k)
++         end do
++         k = k + 1
++         h_sum = h_sum + 0.5_wp * p_mat(i, i) * ctx%H0(k)
++      end do
++      e_h0 = 2.0_wp * h_sum * evtoau
++
++      call blas_symv('l', nsh, 1.0_wp, ctx%jmat, nsh, qsh, 1, 0.0_wp, shellShift, 1)
++      e_es = 0.5_wp * blas_dot(nsh, shellShift, 1, qsh, 1)
++      if (ctx%has_atomic_gam) then
++         do i = 1, nat
++            e_es = e_es + qat(i)**3 * ctx%atomic_gam(i) / 3.0_wp
++            atomicShift(i) = atomicShift(i) + qat(i)**2 * ctx%atomic_gam(i)
++         end do
++      end if
++      if (ctx%has_shell_gam) then
++         do i = 1, nsh
++            e_es = e_es + qsh(i)**3 * ctx%shell_gam(i) / 3.0_wp
++            shellShift(i) = shellShift(i) + qsh(i)**2 * ctx%shell_gam(i)
++         end do
++      end if
++
++      e_aes = 0.0_wp
++      e_axc = 0.0_wp
++      if (ctx%has_aes) then
++         allocate(dipm(3, nat), qp(6, nat), vs(nat), vd(3, nat), vq(6, nat), source=0.0_wp)
++         aes_tmp%dipKernel = ctx%dip_kernel
++         aes_tmp%quadKernel = ctx%quad_kernel
++         call mmompop(nat, nao, ctx%aoat2, ctx%xyz, p_mat, ctx%S, ctx%dpint, ctx%qpint, dipm, qp)
++         call aniso_electro(aes_tmp, nat, ctx%at, ctx%xyz, qat, dipm, qp, &
++            & ctx%gab3, ctx%gab5, e_aes, e_axc)
++         call setvsdq(aes_tmp, nat, ctx%at, ctx%xyz, qat, dipm, qp, &
++            & ctx%gab3, ctx%gab5, vs, vd, vq)
++      end if
++
++      e_disp_2b = 0.0_wp
++      if (ctx%has_scd4) then
++         dispm_tmp%nref = ctx%scd4_nref
++         dispm_tmp%q = ctx%scd4_refq
++         e_disp_2b = edisp_scc(dispm_tmp, nat, ctx%scd4_ndim, ctx%at, ctx%scd4_itbl, qat, &
++            & ctx%scd4_ga, ctx%scd4_gc, ctx%scd4_dispmat, ctx%scd4_gweight)
++         call disppot(dispm_tmp, nat, ctx%scd4_ndim, ctx%at, ctx%scd4_itbl, qat, &
++            & ctx%scd4_ga, ctx%scd4_gc, ctx%scd4_dispmat, ctx%scd4_gweight, atomicShift)
++      end if
++
++      g_solv = 0.0_wp
++      if (ctx%has_solvation) then
++         allocate(cm5(nat), sshift(nat), source=0.0_wp)
++         cm5 = qat + ctx%cm5a
++         call mctc_symv(ctx%solv_bornMat, cm5, sshift, alpha=1.0_wp)
++         g_solv = 0.5_wp * mctc_dot(cm5, sshift) + ctx%solv_gsasa + ctx%solv_gshift
++         atomicShift = atomicShift + sshift
++      end if
++
++      do i = 1, nsh
++         shellShift(i) = shellShift(i) + atomicShift(ctx%ash(i))
++      end do
++
++      do i = 1, nao
++         ishell = ctx%ao2sh(i)
++         iat = ctx%aoat2(i)
++         do j = 1, i
++            k = j + i * (i - 1) / 2
++            jshell = ctx%ao2sh(j)
++            fval = ctx%H0(k) * evtoau - 0.5_wp * ctx%S(j, i) * (shellShift(ishell) + shellShift(jshell))
++            if (ctx%has_aes) then
++               jat = ctx%aoat2(j)
++               fval = fval + 0.5_wp * ctx%S(j, i) * (vs(iat) + vs(jat))
++               fval = fval + 0.5_wp * dot_product(ctx%dpint(1:3, i, j), vd(1:3, iat) + vd(1:3, jat))
++               fval = fval + 0.5_wp * dot_product(ctx%qpint(1:6, i, j), vq(1:6, iat) + vq(1:6, jat))
++            end if
++            f_mat(j, i) = fval
++            f_mat(i, j) = fval
++         end do
++      end do
++
++      e_el = e_h0 + e_es + e_aes + e_axc + e_disp_2b + g_solv
++      e_vec = [e_h0, e_es, e_aes, e_axc, e_disp_2b, g_solv, e_el, ctx%e_const, e_el + ctx%e_const]
++   end associate
++
++   if (.not.all(ieee_is_finite(e_vec)) .or. .not.all(ieee_is_finite(f_mat)) .or. &
++       & .not.all(ieee_is_finite(qat))) return
++
++   call c_f_pointer(energies_ptr, e_out, [9])
++   call c_f_pointer(fock_ptr, f_out, [nao * nao])
++   call c_f_pointer(charges_ptr, q_out, [nat])
++   e_out = e_vec
++   f_out = reshape(f_mat, [nao * nao])
++   q_out = qat
++   ok = 1
++end function
++
+ end module xtb_api_results
+diff --git a/src/scf_module.F90 b/src/scf_module.F90
+index b15e563..f71228a 100644
+--- a/src/scf_module.F90
++++ b/src/scf_module.F90
+@@ -1181,6 +1181,66 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
+       end block
+    end if
+ 
++   if (wfn%rdkit_keep_almo .and. .not.any(mol%pbc) .and. .not.lpcem) then
++      allocate(res%rdkit_almo)
++      res%rdkit_almo%natoms = mol%n
++      res%rdkit_almo%nao = basis%nao
++      res%rdkit_almo%nshell = basis%nshell
++      res%rdkit_almo%method_level = xtbData%level
++      res%rdkit_almo%at = mol%at(:mol%n)
++      res%rdkit_almo%aoat2 = basis%aoat2(:basis%nao)
++      res%rdkit_almo%ao2sh = basis%ao2sh(:basis%nao)
++      res%rdkit_almo%ash = basis%ash(:basis%nshell)
++      res%rdkit_almo%xyz = mol%xyz(:, :mol%n)
++      res%rdkit_almo%zsh = zsh(:basis%nshell)
++      res%rdkit_almo%S = S
++      res%rdkit_almo%H0 = H0
++      res%rdkit_almo%jmat = ies%jmat
++      if (allocated(ies%thirdOrder%atomicGam)) then
++         res%rdkit_almo%has_atomic_gam = .true.
++         res%rdkit_almo%atomic_gam = ies%thirdOrder%atomicGam
++      end if
++      if (allocated(ies%thirdOrder%shellGam)) then
++         res%rdkit_almo%has_shell_gam = .true.
++         res%rdkit_almo%shell_gam = ies%thirdOrder%shellGam
++      end if
++      if (allocated(xtbData%multipole)) then
++         res%rdkit_almo%has_aes = .true.
++         res%rdkit_almo%gab3 = aes%gab3
++         res%rdkit_almo%gab5 = aes%gab5
++         res%rdkit_almo%dip_kernel = xtbData%multipole%dipKernel
++         res%rdkit_almo%quad_kernel = xtbData%multipole%quadKernel
++         res%rdkit_almo%dpint = dpint
++         res%rdkit_almo%qpint = qpint
++      end if
++      if (allocated(scD4)) then
++         res%rdkit_almo%has_scd4 = .true.
++         res%rdkit_almo%scd4_ndim = scD4%ndim
++         res%rdkit_almo%scd4_ga = scD4%g_a
++         res%rdkit_almo%scd4_gc = scD4%g_c
++         res%rdkit_almo%scd4_itbl = scD4%itbl
++         res%rdkit_almo%scd4_nref = scD4%dispm%nref
++         res%rdkit_almo%scd4_refq = scD4%dispm%q
++         res%rdkit_almo%scd4_gweight = scD4%gweight
++         res%rdkit_almo%scd4_dispmat = scD4%dispmat
++      end if
++      if (allocated(solvation)) then
++         select type(solvation)
++         type is (TBorn)
++            res%rdkit_almo%has_solvation = .true.
++            res%rdkit_almo%solv_bornMat = solvation%bornMat
++            res%rdkit_almo%cm5a = cm5a
++            res%rdkit_almo%solv_gsasa = solvation%gsasa
++            res%rdkit_almo%solv_gshift = solvation%gshift
++         end select
++      end if
++      if (allocated(scD4)) then
++         res%rdkit_almo%e_const = ep + exb + embd
++      else
++         res%rdkit_almo%e_const = ep + exb + embd + ed
++      end if
++   end if
++
+ end subroutine scf
+ 
+ 
+diff --git a/src/type/data.F90 b/src/type/data.F90
+index 75db4c7..d42319e 100644
+--- a/src/type/data.F90
++++ b/src/type/data.F90
+@@ -31,6 +31,7 @@ module xtb_type_data
+ 
+    public :: scc_results
+    public :: freq_results
++   public :: AlmoContext
+ 
+    private
+ 
+@@ -63,6 +64,31 @@ module xtb_type_data
+ 
+    end type TIFFResults
+ 
++   type :: AlmoContext
++      integer :: natoms = 0
++      integer :: nao = 0
++      integer :: nshell = 0
++      integer :: method_level = -1
++      logical :: has_aes = .false.
++      logical :: has_scd4 = .false.
++      logical :: has_solvation = .false.
++      logical :: has_atomic_gam = .false.
++      logical :: has_shell_gam = .false.
++      integer, allocatable :: at(:), aoat2(:), ao2sh(:), ash(:)
++      real(wp), allocatable :: xyz(:, :), zsh(:)
++      real(wp), allocatable :: S(:, :), H0(:)
++      real(wp), allocatable :: jmat(:, :), atomic_gam(:), shell_gam(:)
++      real(wp), allocatable :: gab3(:, :), gab5(:, :), dip_kernel(:), quad_kernel(:)
++      real(wp), allocatable :: dpint(:, :, :), qpint(:, :, :)
++      integer :: scd4_ndim = 0
++      real(wp) :: scd4_ga = 0.0_wp, scd4_gc = 0.0_wp
++      integer, allocatable :: scd4_itbl(:), scd4_nref(:)
++      real(wp), allocatable :: scd4_refq(:, :), scd4_gweight(:), scd4_dispmat(:, :)
++      real(wp), allocatable :: solv_bornMat(:, :), cm5a(:)
++      real(wp) :: solv_gsasa = 0.0_wp, solv_gshift = 0.0_wp
++      real(wp) :: e_const = 0.0_wp
++   end type AlmoContext
++
+    type :: scc_results
+       integer :: rdkit_scf_iterations = -1
+       real(wp) :: rdkit_scf_values(4) = -1.0_wp
+@@ -79,6 +105,7 @@ module xtb_type_data
+       real(wp), allocatable :: rdkit_epart_pairs(:, :, :)
+       real(wp), allocatable :: rdkit_epart_atoms(:, :)
+       real(wp) :: rdkit_epart_globals(2) = 0.0_wp
++      type(AlmoContext), allocatable :: rdkit_almo
+       real(wp) :: e_atom = 0.0_wp
+       real(wp) :: e_elec = 0.0_wp
+       real(wp) :: e_total = 0.0_wp
+diff --git a/src/type/wavefunction.f90 b/src/type/wavefunction.f90
+index 6d7f52f..cd445da 100644
+--- a/src/type/wavefunction.f90
++++ b/src/type/wavefunction.f90
+@@ -27,6 +27,7 @@ module xtb_type_wavefunction
+       ! Optional snapshot of the metric and spherical basis used with C.
+       logical :: rdkit_keep_basis = .false.
+       logical :: rdkit_keep_epart = .false.
++      logical :: rdkit_keep_almo = .false.
+       real(wp), allocatable :: rdkit_overlap(:, :)
+       integer, allocatable :: rdkit_ao_atom(:), rdkit_ao_shell(:)
+       integer, allocatable :: rdkit_shell_atom(:), rdkit_shell_l(:)

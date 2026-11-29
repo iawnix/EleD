@@ -103,6 +103,9 @@ def test_native_capability_constants_match_reviewed_patch():
     ep_lock = json.loads((root / 'tools/xtb-source.json').read_text())['energy_partition_extension']
     assert ep_lock['patch_sha256'] == _ENERGY_PARTITION_EXPORT_PATCH == builder.digest(root / 'tools' / ep_lock['patch'])
     assert _ENERGY_PARTITION_EXPORT_PATCH in (root / 'cpp/rdXTBTools/XTBTools.cpp').read_text()
+    from eled.runtime import _ALMO_EDA_EXPORT_PATCH
+    almo_lock = json.loads((root / 'tools/xtb-source.json').read_text())['almo_eda_extension']
+    assert almo_lock['patch_sha256'] == _ALMO_EDA_EXPORT_PATCH == builder.digest(root / 'tools' / almo_lock['patch'])
 
 
 def test_upstream_source_is_verified_without_d4_patch(source_case, tmp_path):

@@ -52,12 +52,14 @@ def source_tree(prefix, supplied, lock, patch=None):
     properties = lock.get('properties_extension')
     realspace = lock.get('realspace_extension')
     energy_partition = lock.get('energy_partition_extension')
+    almo_eda = lock.get('almo_eda_extension')
     allowed = ({lock['patched_file']} if patch else set()) | (set(extension['patched_files']) if extension else set())
     if diagnostics: allowed |= set(diagnostics['patched_files'])
     if esp: allowed |= set(esp['patched_files'])
     if properties: allowed |= set(properties['patched_files'])
     if realspace: allowed |= set(realspace['patched_files'])
     if energy_partition: allowed |= set(energy_partition['patched_files'])
+    if almo_eda: allowed |= set(almo_eda['patched_files'])
     if set(changes) - allowed or untracked:
         raise ValueError('Source contains unrelated changes; use a separate checkout. '
                          'The builder never resets or discards source changes.')
@@ -73,7 +75,8 @@ def source_tree(prefix, supplied, lock, patch=None):
         fix = lock['gfn0_fix']
         accepted_fix_hashes = {fix['file_sha256']}
         for ext_key in ('basis_extension', 'diagnostics_extension', 'esp_extension',
-                        'properties_extension', 'realspace_extension', 'energy_partition_extension'):
+                        'properties_extension', 'realspace_extension', 'energy_partition_extension',
+                        'almo_eda_extension'):
             ext = lock.get(ext_key)
             if ext and fix['file'] in ext.get('patched_files', {}):
                 accepted_fix_hashes.add(ext['patched_files'][fix['file']])
@@ -134,6 +137,15 @@ def source_tree(prefix, supplied, lock, patch=None):
             if check.returncode == 0:
                 run(['git', '-C', source, 'apply', ep_patch])
             expected_files.update(energy_partition['patched_files'])
+        if almo_eda:
+            almo_patch = (TOOLS / almo_eda['patch']).resolve()
+            if digest(almo_patch) != almo_eda['patch_sha256']:
+                raise ValueError('ALMO-EDA patch hash differs from source lock')
+            check = subprocess.run(['git', '-C', str(source), 'apply', '--check', str(almo_patch)],
+                                   capture_output=True, text=True)
+            if check.returncode == 0:
+                run(['git', '-C', source, 'apply', almo_patch])
+            expected_files.update(almo_eda['patched_files'])
         for filename, expected in expected_files.items():
             if digest(source / filename) != expected:
                 raise ValueError('Source does not match reviewed basis extension: ' + filename)
@@ -290,6 +302,11 @@ def main():
         checked = run([sys.executable, TOOLS / 'diagnostics/verify_energy_partition.py', prefix],
                       env=env, capture_output=True, text=True, timeout=120)
         energy_partition_checks = json.loads(checked.stdout)
+    almo_eda_checks = None
+    if lock.get('almo_eda_extension'):
+        checked = run([sys.executable, TOOLS / 'diagnostics/verify_almo_eda.py', prefix],
+                      env=env, capture_output=True, text=True, timeout=120)
+        almo_eda_checks = json.loads(checked.stdout)
     record_dir = parameters / 'eled'
     record_dir.mkdir(exist_ok=True)
     for filename in ('COPYING', 'COPYING.LESSER'):
@@ -313,6 +330,9 @@ def main():
     if lock.get('energy_partition_extension'):
         ep_patch = TOOLS / lock['energy_partition_extension']['patch']
         shutil.copy2(ep_patch, record_dir / ep_patch.name)
+    if lock.get('almo_eda_extension'):
+        almo_patch = TOOLS / lock['almo_eda_extension']['patch']
+        shutil.copy2(almo_patch, record_dir / almo_patch.name)
     source_diff = git_output(source, 'diff', 'HEAD', '--binary') + '\n'
     (record_dir / 'source.diff').write_text(source_diff)
     (record_dir / 'ctest.log').write_text(ctest.stdout + ctest.stderr)
@@ -329,7 +349,8 @@ def main():
                     state_checks=checks, basis_checks=basis_checks, scf_checks=scf_checks,
                     esp_checks=esp_checks, properties_checks=properties_checks,
                     realspace_checks=realspace_checks,
-                    energy_partition_checks=energy_partition_checks)
+                    energy_partition_checks=energy_partition_checks,
+                    almo_eda_checks=almo_eda_checks)
     if lock.get('diagnostics_extension'):
         manifest['capabilities']['scf_diagnostics_api'] = 1
     if lock.get('esp_extension'):
@@ -340,6 +361,8 @@ def main():
         manifest['capabilities']['realspace_api'] = int(lock['realspace_extension']['api_version'])
     if lock.get('energy_partition_extension'):
         manifest['capabilities']['energy_partition_api'] = int(lock['energy_partition_extension']['api_version'])
+    if lock.get('almo_eda_extension'):
+        manifest['capabilities']['almo_eda_api'] = int(lock['almo_eda_extension']['api_version'])
     (record_dir / 'build.json').write_text(json.dumps(manifest, indent=2) + '\n')
     activation = '# Source this file to select this local xTB installation.\n'
     for key, value in [('XTB_LIBRARY', library), ('XTBPATH', parameters)]:

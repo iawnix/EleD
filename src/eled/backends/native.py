@@ -17,6 +17,7 @@ from ..result import XTBResults, _frontier_energies
 from ..runtime import (
     _engine_identity,
     _find_xtb_library,
+    _native_almo_eda_build,
     _native_energy_partition_build,
     _native_properties_build,
     _native_realspace_build,
@@ -380,6 +381,65 @@ class _NativeXTB:
             [h, h, ctypes.c_int, ip, ctypes.c_int, dp, ctypes.c_int, dp, ctypes.c_int, dp],
         )
 
+    def bind_almo_api(self) -> None:
+        if hasattr(self, 'eval_density_fock_fn'):
+            return
+        if not _native_almo_eda_build(self.library):
+            raise DescriptorUnavailableError(
+                'CalcALMOEDA requires a verified native ALMO-EDA extension; '
+                'rebuild with tools/build_patched_xtb.py'
+            )
+        h, dp = self._handle, ctypes.POINTER(ctypes.c_double)
+        version = self._bind('xtb_rdkit_getALMOAPIVersion', ctypes.c_int, [])
+        if version() != 1:
+            raise XTBEnvironmentError(f'unsupported ALMO-EDA API version {version()}')
+        self.set_keep_almo = self._bind(
+            'xtb_rdkit_setKeepALMO', None, [h, h, ctypes.c_int]
+        )
+        self.eval_density_fock_fn = self._bind(
+            'xtb_rdkit_evalDensityFock',
+            ctypes.c_int,
+            [h, h, ctypes.c_int, dp, dp, dp, dp],
+        )
+
+    def eval_density_fock(self, environment: Any, results: Any, natoms: int, nao: int, density_matrix: Any) -> dict[str, Any]:
+        import numpy as np
+        p_arr = np.ascontiguousarray(np.asarray(density_matrix, dtype=np.float64))
+        if p_arr.shape != (nao, nao):
+            raise ValueError(f'density_matrix must have shape ({nao}, {nao}), got {p_arr.shape}')
+        energies = np.empty(9, dtype=np.float64)
+        fock = np.empty((nao, nao), dtype=np.float64)
+        charges = np.empty(natoms, dtype=np.float64)
+        dp = ctypes.POINTER(ctypes.c_double)
+        ok = self.eval_density_fock_fn(
+            environment,
+            results,
+            int(nao),
+            p_arr.ctypes.data_as(dp),
+            energies.ctypes.data_as(dp),
+            fock.ctypes.data_as(dp),
+            charges.ctypes.data_as(dp),
+        )
+        self.check(environment, 'ALMO density/Fock evaluation')
+        if not ok:
+            raise XTBEnvironmentError('native ALMO density/Fock evaluation failed')
+        # Fortran returns symmetric fock(nao, nao) in column-major; symmetric so C/F order are identical.
+        return {
+            'energies': {
+                'e_h0_ha': float(energies[0]),
+                'e_es_ha': float(energies[1]),
+                'e_aes_ha': float(energies[2]),
+                'e_axc_ha': float(energies[3]),
+                'e_disp_2b_ha': float(energies[4]),
+                'g_solv_ha': float(energies[5]),
+                'e_el_ha': float(energies[6]),
+                'e_const_ha': float(energies[7]),
+                'e_total_ha': float(energies[8]),
+            },
+            'fock': fock,
+            'charges': charges,
+        }
+
     def energy_partition_data(self, environment: Any, results: Any, natoms: int) -> dict[str, Any]:
         n2 = natoms * natoms
         pair_cap = 7 * n2
@@ -517,6 +577,7 @@ def _run_xtb_native(
     _restart=None,
     _save_restart=None,
     _keep_esp_for_hook: bool = False,
+    _keep_almo_for_hook: bool = False,
     _post_singlepoint_hook=None,
 ) -> XTBResults:
     """Run a single point through a shared ``libxtb`` C API library.
@@ -562,6 +623,8 @@ def _run_xtb_native(
         library.bind_basis_api()
     if keepEnergyPartition:
         library.bind_energy_partition_api()
+    if _keep_almo_for_hook:
+        library.bind_almo_api()
     if method_name == 'GFN0-xTB' and not engine['native_gfn0']:
         raise ValueError('native GFN0 requires a verified patched xTB build; run tools/build_patched_xtb.sh')
     parameter = _parameter_file(method_name, library.library)
@@ -645,6 +708,9 @@ def _run_xtb_native(
         if keepEnergyPartition:
             library.set_keep_energy_partition(environment, results, 1)
             library.check(environment, "energy partition retention setup")
+        if _keep_almo_for_hook:
+            library.set_keep_almo(environment, results, 1)
+            library.check(environment, "ALMO context retention setup")
         library.singlepoint(environment, molecule, calculator, results)
         library.check(environment, "single point")
 

@@ -6,6 +6,7 @@ function/method and ``camelCase`` parameter/property conventions. Datasets,
 model training and application studies are maintained outside this package.
 """
 
+from .almo_eda import CalcALMOEDA
 from .batch import RunXTBBatch, XTBCache, XTBCacheKey
 from .calculator import XTBCalculator
 from .conformers import ConformerDescriptorColumns, RunConformerAnalysis
@@ -193,6 +194,7 @@ __all__ = [
     "CalcNCIDescriptors",
     "CalcDirectedSurfaceDescriptors",
     "CalcFragmentInteraction",
+    "CalcALMOEDA",
     "CalcAtomicEnergyPartition",
     "CalcFragmentEnergyPartition",
     "CalcElectronicCoupling",

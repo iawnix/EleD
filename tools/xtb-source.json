@@ -89,5 +89,18 @@
       "src/type/wavefunction.f90": "f26d6b73a2b6dd5a6089aeaf0e71a0a187a943779032718b0af20ba61190d1d5",
       "src/xtb/eeq.f90": "451dffbe12cf621710a66692ccd4121b0f0054fde808e193f081c10dd96d3a5a"
     }
+  },
+  "almo_eda_extension": {
+    "api_version": 1,
+    "patch": "diagnostics/xtb_almo_eda_export.patch",
+    "patch_sha256": "7f2d033b83671a4fccd108271777e8e26ee6634f6adfd9620171142512368e2a",
+    "patched_files": {
+      "include/xtb.h": "a778e254b2097100d142057dba8c0f8128211042454014dac41e2e7ab2fa6d7e",
+      "src/api/interface.f90": "7bf9ec66bccdcc6720357674163d61a16d718524517fd6daab1a096352ca41d9",
+      "src/api/results.f90": "a1b596a40f572ac84f316ad87a037cbdba69538e6e0b6441283e50b8a01acde0",
+      "src/scf_module.F90": "2172e77fa3cdcf7979a1e79c8304a7095a2dd564ee62b7c9b81eec26eefe2529",
+      "src/type/data.F90": "e7ed6e2a8894dc9f8ce37f6c6bf74a439c1cb5dbb7088f376c80f15fd8aece1f",
+      "src/type/wavefunction.f90": "b849c158d9d4c12e848452c86673c989c01f82708a400855a4453bcd874335cd"
+    }
   }
 }

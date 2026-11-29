@@ -46,7 +46,7 @@ $$\sum_{I=1}^K E_{\text{intra}}(I) + \sum_{1 \le I < J \le K} E_{\text{inter}}(I
 - **无静电双计数**：`e_h0` 使用裸零阶扩展 Hückel 哈密顿量 $H^{(0)}$，而非含 SCC 势能的特征值之和 $\sum_i f_i \varepsilon_i$，因此各项求和可精确还原 `totalEnergyHartree`（误差 $\sim 10^{-14}$ Ha）。
 - **基组划分属性与不变性**：`e_h0` 属于 AO 块迹（Mulliken 型 Hilbert 空间分块），严格满足三维刚体平移/旋转不变性、MO 相位与简并子空间旋转不变性，以及原子编号置换等变性。
 - **多体环境依赖性**：GFN2 三体 ATM 色散（`e_disp_3b`）与 ALPB/GBSA Born 半径依赖于全分子几何，按片段聚合时表示当前分子环境下的有效原子贡献。
-- **与 `CalcFragmentInteraction` 的区别**：`CalcFragmentInteraction` 面向非共价复合物，做三次单点的超分子差分 $X(AB)-X(A)-X(B)$；`CalcFragmentEnergyPartition` 面向单次单点内的精确原子/片段内能与片段间共享交互分解，可直接用于分子内共价官能团。
+- **与 `CalcFragmentInteraction` 和 `CalcALMOEDA` 的区别**：`CalcFragmentInteraction` 面向非共价复合物做三次单点的超分子差分 $X(AB)-X(A)-X(B)$；[`CalcALMOEDA`](almo-eda.md) 在此基础上提供面向非共价复合物的严格变分块局域冻结/极化/电荷转移分解；`CalcFragmentEnergyPartition` 面向单次单点内的精确原子/片段内能与片段间共享交互分解，可直接用于分子内共价官能团。
 
 ## 使用示例
 

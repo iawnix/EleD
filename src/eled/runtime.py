@@ -77,6 +77,7 @@ _ESP_EXPORT_PATCH = 'aca69861eaf5e25b5437553c1a7f3c6117091c7abc3e6b3ab900109f50b
 _PROPERTIES_EXPORT_PATCH = '56ea1fab2c624e37f851ce3d59d11d73d1a9abd6f9553c5464983c36c07ff817'
 _REALSPACE_EXPORT_PATCH = '3a83f515c689230b58ff161d93df5e95e9bdf430785e3983f9258f38303e6e11'
 _ENERGY_PARTITION_EXPORT_PATCH = '0d672164c5080b1ae82ff1f8add0a9dcbf6d99b1a151972721b8d1fb4e14a930'
+_ALMO_EDA_EXPORT_PATCH = '7f2d033b83671a4fccd108271777e8e26ee6634f6adfd9620171142512368e2a'
 
 
 def _native_esp_build(path):
@@ -145,6 +146,20 @@ def _native_energy_partition_build(path):
         extension = data['source']['energy_partition_extension']
         return (data['capabilities']['energy_partition_api'] == extension['api_version'] == 1
                 and extension['patch_sha256'] == _ENERGY_PARTITION_EXPORT_PATCH)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _native_almo_eda_build(path):
+    """Verify ALMO-EDA density/Fock evaluation ABI v1 for the selected binary."""
+    try:
+        if not _native_gfn0_build(path):
+            return False
+        record = Path(path).resolve().parent.parent / 'share/xtb/eled/build.json'
+        data = json.loads(record.read_text())
+        extension = data['source']['almo_eda_extension']
+        return (data['capabilities']['almo_eda_api'] == extension['api_version'] == 1
+                and extension['patch_sha256'] == _ALMO_EDA_EXPORT_PATCH)
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
@@ -274,6 +289,7 @@ def _engine_identity(backend: str, path: str) -> dict:
         identity['properties_api'] = _native_properties_build(path)
         identity['realspace_api'] = _native_realspace_build(path)
         identity['energy_partition_api'] = _native_energy_partition_build(path)
+        identity['almo_eda_api'] = _native_almo_eda_build(path)
         identity['extended'] = _extended_libxtb_build(path)
     return identity
 
