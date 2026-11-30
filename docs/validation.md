@@ -19,8 +19,13 @@ From a Linux x86-64 checkout using the locked prefixes:
 2. **Full extended-engine suite** (`.eled/runtime`, native + compiled `rdXTBTools`):
 
    ```bash
-   ELED_EXPECT_BASIS=1 .eled/runtime/bin/python -m pytest -q -m "not benchmark"
+   ELED_REQUIRE_RDXTB=1 ELED_EXPECT_BASIS=1 ELED_EXPECT_NATIVE_GFN0=1 \
+     .eled/runtime/bin/python -m pytest -q -m "not benchmark"
    ```
+
+   The three flags match the compiled CI profile; without them, native
+   integration tests skip instead of failing when an extension is missing.
+   Add `-rs` to list every skipped test.
 
 3. **Standalone C++ core tests** (`.eled/rdxtb-build`):
 
@@ -56,8 +61,9 @@ From a Linux x86-64 checkout using the locked prefixes:
   permutation invariance, charge/electron/sum-rule conservation, original RDKit
   atom/bond index preservation, and explicit `None` + `missing` handling
   (undefined quantities are never encoded as zero).
-- **Current report schema**: `SCHEMA_VERSION = 2`, `DESCRIPTOR_VERSION = '1.6'`
-  (aufbau frontier orbitals), and `REACTIVITY_PROTOCOL_VERSION = '2.2'`.
+- **Current report schema**: `SCHEMA_VERSION = 2`, `DESCRIPTOR_VERSION = '1.7'`
+  (aufbau frontier orbitals; 1.7 flattens ring-puckering modes into
+  `mode_{m}_q_a`/`mode_{m}_phi_deg` and spells length units `Angstrom`), and `REACTIVITY_PROTOCOL_VERSION = '2.2'`.
 
 ## Scope and historical records
 

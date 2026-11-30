@@ -100,8 +100,8 @@ def _bond_stencil(mol: Any, conf_id: int, step_angstrom: float) -> tuple[list[di
 
 def _field_units() -> dict[str, str]:
     return {
-        'bond_length_a': 'angstrom',
-        'midpoint_angstrom': 'angstrom',
+        'bond_length_a': 'Angstrom',
+        'midpoint_angstrom': 'Angstrom',
         'e_vec_au': 'Hartree/(e*Bohr)',
         'e_parallel_au': 'Hartree/(e*Bohr)',
         'e_parallel_mv_cm': 'MV/cm',
@@ -109,7 +109,7 @@ def _field_units() -> dict[str, str]:
         'e_perp_mv_cm': 'MV/cm',
         'e_norm_au': 'Hartree/(e*Bohr)',
         'e_norm_mv_cm': 'MV/cm',
-        'step_angstrom': 'angstrom',
+        'step_angstrom': 'Angstrom',
     }
 
 

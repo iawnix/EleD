@@ -45,7 +45,7 @@ EleD repository.
 应用研究、数据集和模型训练在 EleD 仓库之外维护。
 
 - [SCF diagnostics](scf-diagnostics.md) · [SCC 收敛诊断](zh-CN/scf-diagnostics.md)
-- [Validation](validation.md)
+- [Validation](validation.md) · [验证](zh-CN/validation.md)
 
 Historical pre-0.13 validation logs and engineering investigation records remain
 available in Git history; upstream xTB GFN0 fix records are kept under

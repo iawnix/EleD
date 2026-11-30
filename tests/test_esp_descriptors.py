@@ -124,7 +124,7 @@ def test_surface_grid_matches_generate_esp_grid_area_and_ownership():
     # JSON serializable without NaN.
     dumped = json.loads(json.dumps(grid.ToDict(), allow_nan=False))
     assert dumped['surface_model'] == 'rdkit_vdw_fibonacci_shell'
-    assert dumped['units']['area_weights_a2'] == 'angstrom^2'
+    assert dumped['units']['area_weights_a2'] == 'Angstrom^2'
 
     # Exact total area for an isolated single atom sphere.
     neon = Chem.MolFromSmiles('[Ne]')

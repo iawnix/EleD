@@ -212,7 +212,7 @@ def verify_basis(build, prefix, compiler, dependency_prefix, env):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('prefix', nargs='?', type=Path, default=Path('.xtb-native'))
+    parser.add_argument('prefix', nargs='?', type=Path, default=Path('.xtb-rdkit'))
     parser.add_argument('source', nargs='?', type=Path, help='optional clean Git checkout of the pinned commit')
     parser.add_argument('--dependency-prefix', type=Path,
                         help='CMake dependency and runtime prefix, e.g. the compiler conda environment')

@@ -29,6 +29,10 @@ $$\Delta E_{\text{INT}} \equiv \Delta E_{\text{FRZ}} + \Delta E_{\text{POL}} + \
 
 $$\Delta E_{\text{POL}} = E[\mathbf{P}_{\text{ALMO}}] - E[\mathbf{P}_{\text{FRZ}}] \le 0$$
 
+只有能量变化和投影梯度同时满足阈值时，`convergence.almo_converged` 才为 `True`。否则返回能量最低的
+ALMO 状态，并给出 `almo_stop_reason`（`max_iterations` 或 `line_search_no_descent`）和警告；
+若没有完成任何迭代，`almo_final_delta_e_ha` 为 `None`。
+
 ### 3. 变分电荷转移能（$\Delta E_{\text{CT}} \le 0$）与有向供体-受体分解
 
 解除块局域约束、完全弛豫至常规全空间 SCF 波函数，得到严格变分的电荷转移稳定化能：

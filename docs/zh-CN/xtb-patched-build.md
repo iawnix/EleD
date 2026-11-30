@@ -12,12 +12,12 @@
 ```bash
 conda create --yes --prefix "$PWD/.xtb-build-env" --file locks/linux-64/xtb-toolchain.txt
 conda run --no-capture-output --prefix "$PWD/.xtb-build-env" \
-  python tools/build_patched_xtb.py "$PWD/.xtb-native-0.5" \
+  python tools/build_patched_xtb.py "$PWD/.xtb-rdkit" \
   --dependency-prefix "$PWD/.xtb-build-env" --jobs 4
-source .xtb-native-0.5/activate.sh
+source .xtb-rdkit/activate.sh
 ```
 
-编译器环境与 RDKit 运行时/SDK 相互独立。两者以及 `.xtb-native-0.5` 都需要保留：本地
+编译器环境与 RDKit 运行时/SDK 相互独立。两者以及 `.xtb-rdkit` 都需要保留：本地
 二进制通过 RPATH 查找编译器和数值库。这些二进制不是可移植的发行包。构建时关闭
 `WITH_TBLITE` 和 `WITH_CPCMX`；xTB 自带的 ALPB/GBSA 隐式溶剂化保留在引擎中，并通过
 `XTBOptions(solvent=...)` 提供。上游可执行程序只为溯源和诊断而构建，适配器不会调用它。
@@ -35,7 +35,7 @@ source .xtb-native-0.5/activate.sh
 安装内容包括：
 
 ```text
-.xtb-native-0.5/
+.xtb-rdkit/
   source/                     # 固定版本的源码及可见的本地 diff
   build/                      # 上游构建和 C 诊断
   lib/libxtb.so

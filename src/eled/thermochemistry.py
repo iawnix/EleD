@@ -126,7 +126,6 @@ def _external_mode_basis(coords_bohr: np.ndarray, masses_amu: np.ndarray) -> tup
     # Orthonormalize via SVD so external basis is exact to machine precision.
     u, s, _ = np.linalg.svd(ext, full_matrices=True)
     rank = int(np.sum(s > 1.0e-10 * s[0]))
-    q_ext = u[:, :rank]
     q_vib = u[:, rank:]
     return q_vib, principal_moments, is_linear, is_atom
 
@@ -298,7 +297,9 @@ def CalcVibrationalThermochemistry(
         s_rot_j = _R_SI * (math.log(q_rot) + 1.5)
 
     # Electronic spin entropy.
-    multiplicity = int(eq_res.numUnpairedElectrons or 0) + 1
+    if eq_res.numUnpairedElectrons is None:
+        raise ValueError('electronic entropy requires numUnpairedElectrons spin provenance')
+    multiplicity = int(eq_res.numUnpairedElectrons) + 1
     s_elec_j = _R_SI * math.log(multiplicity)
 
     # Vibrational thermochemistry (over positive real modes).

@@ -1,5 +1,28 @@
 # Changes
 
+## Unreleased — descriptor contract alignment and review cleanup
+
+- **Descriptor schema (`DESCRIPTOR_VERSION` 1.7)**: ring-puckering modes are flat
+  `mode_{m}_q_a` / `mode_{m}_phi_deg` values (with matching `units`/`missing`
+  keys) instead of a separate `modes` list; length units are spelled `Angstrom`
+  everywhere; the catalog NCI entries use the emitted `total_nci`/`attractive`/
+  `vdw`/`repulsive` keys; every catalog field now has a maturity status (tested).
+- **ALMO-EDA convergence**: `almo_converged` is set only by the strict energy and
+  gradient criteria (no relaxed 20x gradient acceptance); new `almo_stop_reason`;
+  `almo_final_delta_e_ha` is `None` instead of `0.0` when undefined; missing
+  dispersion/repulsion/halogen-bond terms raise instead of entering as zero.
+- **Feature archives (schema 2)**: failed records keep `num_atoms`, `num_bonds`,
+  `atomic_numbers` and `bond_pairs` in RDKit order (`coordinates_angstrom` is
+  `null` without the conformer); column/row-count mismatches raise.
+- **Fewer silent fallbacks**: `CalcMolXTBDescriptors(silent=True)` and local
+  geometry batches catch only calculation/input errors; `rdXTBTools` imports its
+  `eled` helpers unconditionally and both entry points share library discovery;
+  thermochemistry requires spin provenance.
+- **Cleanup and alignment**: removed the unused `xtb_d4_local_references.patch`,
+  dead variables and imports; one shared atomic-file writer; CI artifacts named
+  0.18.0; `.xtb-rdkit` is the single source-build prefix; Chinese validation and
+  install guides synchronized.
+
 ## 0.18.0 — Tight-Binding IQA, variational ALMO-xTB EDA & COVP, unified feature presets and frozen archives
 
 - **Exact single-point Tight-Binding IQA energy partitioning (ABI v1, libxtb rebuild required)**:

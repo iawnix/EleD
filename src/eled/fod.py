@@ -177,8 +177,8 @@ def CalcFODFromResult(
 
     n_alpha = (n_e + uhf) // 2
     n_beta = (n_e - uhf) // 2
-    ef_alpha, occ_alpha, fod_alpha = _fermi_channel(energies, n_alpha, temp_k)
-    ef_beta, occ_beta, fod_beta = _fermi_channel(energies, n_beta, temp_k)
+    ef_alpha, _, fod_alpha = _fermi_channel(energies, n_alpha, temp_k)
+    ef_beta, _, fod_beta = _fermi_channel(energies, n_beta, temp_k)
 
     fod_orb = fod_alpha + fod_beta
     n_fod_e = float(np.sum(fod_orb))

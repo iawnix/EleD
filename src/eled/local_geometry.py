@@ -49,12 +49,15 @@ def _geometry(mol, confId):
     return np.asarray(conf.GetPositions()), metadata
 
 
+LOCAL_GEOMETRY_PROTOCOL_VERSION = '1.0'
+
+
 def _report(kind, metadata, selection, settings, values, units, missing=None):
     return dict(
         schema_version=SCHEMA_VERSION,
         descriptor_version=DESCRIPTOR_VERSION,
         report_type=kind,
-        protocol_version='1.0',
+        protocol_version=LOCAL_GEOMETRY_PROTOCOL_VERSION,
         selection=selection,
         provenance=metadata,
         analysis_settings=settings,
@@ -83,7 +86,7 @@ def AnalyzeLocalGeometry(
         'schema_version': SCHEMA_VERSION,
         'descriptor_version': DESCRIPTOR_VERSION,
         'report_type': 'local_geometry',
-        'protocol_version': '1.0',
+        'protocol_version': LOCAL_GEOMETRY_PROTOCOL_VERSION,
         'selections': normalized.ToDict(),
         'reports': {},
         'errors': {},
@@ -92,7 +95,8 @@ def AnalyzeLocalGeometry(
     def run(name, function, *args, **kwargs):
         try:
             out['reports'][name] = function(mol, *args, confId=confId, **kwargs)
-        except Exception as exc:
+        except ValueError as exc:
+            # Documented descriptor failures (degenerate geometry, invalid selection or radii).
             out['errors'][name] = {'type': type(exc).__name__, 'message': str(exc)}
 
     for name, options in (sterimol or {}).items():
@@ -174,14 +178,14 @@ def RunLocalGeometryBatch(
                     coneAngle=coneAngle,
                 )
             )
-        except Exception as exc:
+        except ValueError as exc:
             if not returnErrors:
                 raise
             rows.append({
                 'schema_version': SCHEMA_VERSION,
                 'descriptor_version': DESCRIPTOR_VERSION,
                 'report_type': 'local_geometry',
-                'protocol_version': '1.0',
+                'protocol_version': LOCAL_GEOMETRY_PROTOCOL_VERSION,
                 'selections': None,
                 'reports': {},
                 'errors': {'molecule': {'type': type(exc).__name__, 'message': str(exc)}},
@@ -279,7 +283,7 @@ def CalcSterimol(
             b1_a=b1,
             b5_a=float(np.max(distances + radii[selected])),
         ),
-        dict(l_a='angstrom', b1_a='angstrom', b5_a='angstrom'),
+        dict(l_a='Angstrom', b1_a='Angstrom', b5_a='Angstrom'),
     )
 
 
@@ -475,7 +479,7 @@ def CalcPlaneDescriptors(mol, atomIndices, *, otherAtomIndices=None, confId=-1):
     selected = _indices(atomIndices, mol.GetNumAtoms(), 'atomIndices')
     centroid, normal, distances = _plane(coordinates[selected])
     values = dict(plane_rms_a=None, plane_max_a=None)
-    units = dict(plane_rms_a='angstrom', plane_max_a='angstrom')
+    units = dict(plane_rms_a='Angstrom', plane_max_a='Angstrom')
     missing = {}
     if normal is None:
         missing.update(plane_rms_a='plane_normal_not_unique', plane_max_a='plane_normal_not_unique')
@@ -490,7 +494,7 @@ def CalcPlaneDescriptors(mol, atomIndices, *, otherAtomIndices=None, confId=-1):
         other_center, other_normal, _ = _plane(coordinates[other])
         selection['other_atom_indices'] = other.tolist()
         values.update(centroid_distance_a=float(np.linalg.norm(centroid - other_center)), plane_angle_deg=None)
-        units.update(centroid_distance_a='angstrom', plane_angle_deg='degree')
+        units.update(centroid_distance_a='Angstrom', plane_angle_deg='degree')
         if normal is None or other_normal is None:
             missing['plane_angle_deg'] = 'plane_normal_not_unique'
         else:
@@ -561,7 +565,7 @@ def CalcHOMA(mol, ringAtomIndices, *, confId=-1, parameters=None, parameterSourc
         dict(homa='dimensionless'),
         missing,
     )
-    report.update(bonds=bonds, bond_units=dict(length_a='angstrom'), unsupported_element_pairs=unsupported)
+    report.update(bonds=bonds, bond_units=dict(length_a='Angstrom'), unsupported_element_pairs=unsupported)
     return report
 
 
@@ -580,24 +584,22 @@ def CalcRingPuckering(mol, ringAtomIndices, *, confId=-1):
     selection = dict(ring_atom_indices=indices.tolist())
     settings = dict(definition='Cremer-Pople 1975', normal='sine_cross_cosine', phase_zero_tolerance_a=1e-10)
     if norm <= 1e-12 * max(float(np.linalg.norm(sine) * np.linalg.norm(cosine)), 1e-24):
-        values, units = dict(q_total_a=None), dict(q_total_a='angstrom')
+        values, units = dict(q_total_a=None), dict(q_total_a='Angstrom')
         if n % 2 == 0:
             values['q_alternating_a'] = None
-            units['q_alternating_a'] = 'angstrom'
+            units['q_alternating_a'] = 'Angstrom'
         if n == 6:
             values['theta_deg'] = None
             units['theta_deg'] = 'degree'
-        missing = dict.fromkeys(values, 'ring_normal_undefined')
-        modes = []
         for mode in range(2, (n - 1) // 2 + 1):
-            modes.append(dict(mode=mode, q_a=None, phi_deg=None))
-            missing[f'mode_{mode}_q_a'] = 'ring_normal_undefined'
-            missing[f'mode_{mode}_phi_deg'] = 'ring_normal_undefined'
-        report = _report('ring_puckering', metadata, selection, settings, values, units, missing)
-        report.update(modes=modes, mode_units=dict(q_a='angstrom', phi_deg='degree'))
-        return report
+            values[f'mode_{mode}_q_a'] = values[f'mode_{mode}_phi_deg'] = None
+            units[f'mode_{mode}_q_a'] = 'Angstrom'
+            units[f'mode_{mode}_phi_deg'] = 'degree'
+        missing = dict.fromkeys(values, 'ring_normal_undefined')
+        return _report('ring_puckering', metadata, selection, settings, values, units, missing)
     z = points @ (normal / norm)
-    modes = []
+    values = dict(q_total_a=float(np.linalg.norm(z)))
+    units = dict(q_total_a='Angstrom')
     missing = {}
     for mode in range(2, (n - 1) // 2 + 1):
         c = float(np.sqrt(2 / n) * (z @ np.cos(mode * angle)))
@@ -606,27 +608,26 @@ def CalcRingPuckering(mol, ringAtomIndices, *, confId=-1):
         phase = float(np.degrees(np.arctan2(s, c)) % 360.0) if q > 1e-10 else None
         if phase is not None and phase >= 360.0:
             phase = 0.0
-        modes.append(dict(mode=mode, q_a=q, phi_deg=phase))
+        values[f'mode_{mode}_q_a'] = q
+        values[f'mode_{mode}_phi_deg'] = phase
+        units[f'mode_{mode}_q_a'] = 'Angstrom'
+        units[f'mode_{mode}_phi_deg'] = 'degree'
         if phase is None:
             missing[f'mode_{mode}_phi_deg'] = 'zero_mode_amplitude'
     alternating = float(z @ ((-1.0) ** np.arange(n)) / np.sqrt(n)) if n % 2 == 0 else None
-    values = dict(q_total_a=float(np.linalg.norm(z)))
-    units = dict(q_total_a='angstrom')
     if alternating is not None:
         values['q_alternating_a'] = alternating
-        units['q_alternating_a'] = 'angstrom'
+        units['q_alternating_a'] = 'Angstrom'
     if n == 6:
         values['theta_deg'] = (
-            float(np.degrees(np.arctan2(modes[0]['q_a'], alternating)))
+            float(np.degrees(np.arctan2(values['mode_2_q_a'], alternating)))
             if values['q_total_a'] > 1e-10
             else None
         )
         units['theta_deg'] = 'degree'
         if values['theta_deg'] is None:
             missing['theta_deg'] = 'planar_ring'
-    report = _report('ring_puckering', metadata, selection, settings, values, units, missing)
-    report.update(modes=modes, mode_units=dict(q_a='angstrom', phi_deg='degree'))
-    return report
+    return _report('ring_puckering', metadata, selection, settings, values, units, missing)
 
 
 def CalcPyramidalization(mol, atomIdx, *, neighborIndices=None, confId=-1):
@@ -688,7 +689,7 @@ def CalcPyramidalization(mol, atomIdx, *, neighborIndices=None, confId=-1):
         pyramidalization_angle_deg='degree',
         poav_angle_deg='degree',
         angle_sum_deg='degree',
-        pyramid_height_a='angstrom',
+        pyramid_height_a='Angstrom',
     )
     missing = {}
 

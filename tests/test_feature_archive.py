@@ -257,6 +257,10 @@ def test_build_and_load_archive_roundtrip_with_failure_and_tamper(tmp_path: Path
     assert loaded['manifest']['protocol_sha256'] == manifest['protocol_sha256']
     assert len(loaded['records']) == 3
     assert [r['status'] for r in loaded['records']] == ['ok', 'ok', 'error']
+    failed = loaded['records'][2]
+    assert failed['num_atoms'] == bad_2d.GetNumAtoms() > 0
+    assert failed['atomic_numbers'] == [a.GetAtomicNum() for a in bad_2d.GetAtoms()]
+    assert failed['bond_pairs'] == [[b.GetBeginAtomIdx(), b.GetEndAtomIdx()] for b in bad_2d.GetBonds()]
 
     arr = loaded['arrays']
     assert arr['record_ids'].tolist() == ['h2o', 'etoh', 'bad_2d']

@@ -142,7 +142,7 @@ def CalcRealSpaceProperties(
         'method': res.method,
         'backend': res.backend,
         'units': {
-            'points_angstrom': 'angstrom',
+            'points_angstrom': 'Angstrom',
             'density_au': 'e/Bohr^3',
             'alie_ev': 'eV',
             'vir_density_au': '1/Bohr^3',
@@ -691,12 +691,12 @@ def CalcDensityIsosurface(
             'area_weight_formula': 'r^2 * (4*pi/pointsPerAtom) / clamp(n_outward . d_ray, 0.25, 1.0)',
         },
         units={
-            'points_angstrom': 'angstrom',
+            'points_angstrom': 'Angstrom',
             'atom_indices': 'index',
-            'area_weights_a2': 'angstrom^2',
+            'area_weights_a2': 'Angstrom^2',
             'shell_scales': 'dimensionless',
-            'total_area_a2': 'angstrom^2',
-            'volume_a3': 'angstrom^3',
+            'total_area_a2': 'Angstrom^2',
+            'volume_a3': 'Angstrom^3',
         },
         invariance=(
             'deterministic and translation invariant; Fibonacci ray axes are fixed in the Cartesian '
@@ -740,9 +740,9 @@ def CalcDensityIsosurface(
         'backend': result.backend,
         'units': {
             'isovalue_au': 'e/Bohr^3',
-            'volume_a3': 'angstrom^3',
+            'volume_a3': 'Angstrom^3',
             'volume_bohr3': 'Bohr^3',
-            'area_a2': 'angstrom^2',
+            'area_a2': 'Angstrom^2',
             'area_bohr2': 'Bohr^2',
             'sphericity': 'dimensionless',
             'max_isovalue_error_au': 'e/Bohr^3',
@@ -892,7 +892,7 @@ def CalcRealSpaceTopology(
             'derivative fields reflect the valence density rather than all-electron DFT QTAIM.'
         ),
         'units': {
-            'point_angstrom': 'angstrom',
+            'point_angstrom': 'Angstrom',
             'density_au': 'e/Bohr^3',
             'grad_rho_au': 'e/Bohr^4',
             'grad_norm_au': 'e/Bohr^4',
@@ -966,9 +966,9 @@ def CalcBondDensityTopology(
         bonds_meta.append((b_idx, a, b, length))
 
     bond_units = {
-        'bond_length_a': 'angstrom',
+        'bond_length_a': 'Angstrom',
         'position_fraction': 'dimensionless',
-        'point_angstrom': 'angstrom',
+        'point_angstrom': 'Angstrom',
         'rho_au': 'e/Bohr^3',
         'grad_norm_au': 'e/Bohr^4',
         'laplacian_au': 'e/Bohr^5',
@@ -1443,13 +1443,13 @@ def CalcNCIDescriptors(
             f'(radius = {core_factor:g} * r_cov) masked to prevent spurious coreless nuclear cavities.'
         ),
         'units': {
-            'volume_a3': 'angstrom^3',
+            'volume_a3': 'Angstrom^3',
             'volume_bohr3': 'Bohr^3',
             'rho_integral_e': 'e',
             'sign_lambda2_rho_min_au': 'e/Bohr^3',
             'sign_lambda2_rho_max_au': 'e/Bohr^3',
             'sign_lambda2_rho_mean_au': 'e/Bohr^3',
-            'grid_spacing_a': 'angstrom',
+            'grid_spacing_a': 'Angstrom',
         },
         'analysis_settings': {
             'protocol': NCI_PROTOCOL,

@@ -1,4 +1,4 @@
-# Electronic descriptors and density analysis (1.6)
+# Electronic descriptors and density analysis (1.7)
 
 For standardized reports, quality flags, CSV/JSONL export and vertical charge-state
 analysis, see [descriptor reports](descriptor-reports.md).

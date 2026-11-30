@@ -345,20 +345,19 @@ void applySettings(XTBOptions &options, const py::object &maxIterations,
     throw std::invalid_argument("electronic temperature must be nonnegative (kelvin)");
 }
 
-py::object optionalModule(const char *name) {
-  PyObject *mod = PyImport_ImportModule(name);
-  if (mod) return py::object(py::handle<>(mod));
-  if (PyErr_ExceptionMatches(PyExc_ModuleNotFoundError)) {
-    PyErr_Clear();
-    return py::object();
-  }
-  py::throw_error_already_set();
-  return py::object();
+// This extension is always installed as eled.rdXTBTools, so the eled helpers
+// below are required imports rather than optional fallbacks.
+py::object nativeLock() { return py::import("eled.backends.native").attr("_native_lock"); }
+
+// An explicit path is authoritative; otherwise use eled's runtime discovery.
+std::string resolveLibrary(const std::string &library) {
+  return library.empty()
+      ? std::string(py::extract<std::string>(py::import("eled.runtime").attr("_find_xtb_library")()))
+      : library;
 }
 
 void recordInputProvenance(const RDKit::ROMol &snapshot, XTBResults &result) {
-  py::object input = optionalModule("eled.input");
-  if (input.is_none()) return;
+  py::object input = py::import("eled.input");
   py::object snapshotObject(py::ptr(&snapshot));
   py::object xyz = input.attr("_xyz_from_mol")(snapshotObject, result.conformerId);
   py::object metadata = input.attr("_input_metadata")(snapshotObject, result.conformerId,
@@ -393,40 +392,28 @@ py::tuple run(const RDKit::ROMol &mol, int confId, const std::string &method,
       realSpaceOccupationThreshold, "realSpaceOccupationThreshold must be a finite real number");
   options.realSpaceLEAWindowEV = parseReal(
       realSpaceLEAWindowEV, "realSpaceLEAWindowEV must be a finite real number");
-  if (options.realSpaceOccupationThreshold < 0.0 || options.realSpaceLEAWindowEV < 0.0)
-    throw std::invalid_argument("realSpaceOccupationThreshold and realSpaceLEAWindowEV must be nonnegative");
   options.solvent = parseOptionalSolvent(solvent);
   options.solvationModel = solvationModel;
   auto gridOpt = optionalInteger(solvationGrid, "solvationGrid");
   options.solvationGrid = gridOpt ? *gridOpt : 230;
-  // Use the active Python runtime when eled is installed; an explicit path
-  // remains authoritative, and standalone C++/Python fallback is preserved.
-  if (library.empty()) {
-    py::object runtime = optionalModule("eled.runtime");
-    options.libraryPath = runtime.is_none()
-        ? std::string()
-        : std::string(py::extract<std::string>(runtime.attr("_find_xtb_library")()));
-  } else {
-    options.libraryPath = library;
-  }
+  options.libraryPath = resolveLibrary(library);
   options.parameterDirectory = parameterDirectory;
   applySettings(options, maxIterations, accuracy, electronicTemperature);
   // Snapshot the molecule under the GIL before allowing Python threads to run.
   RDKit::ROMol snapshot(mol);
   auto result = std::make_shared<XTBResults>();
-  // Coordinate with the existing ctypes adapter when present as well as the core C++ mutex.
-  py::object nativeMod = optionalModule("eled.backends.native");
-  py::object lock = nativeMod.is_none() ? py::object() : nativeMod.attr("_native_lock");
-  if (!lock.is_none()) lock.attr("acquire")();
+  // Coordinate with the ctypes adapter as well as the core C++ mutex.
+  py::object lock = nativeLock();
+  lock.attr("acquire")();
   bool ok = false;
   try {
     ReleaseGIL released;
     ok = RDKit::XTBTools::runMol(snapshot, *result, options);
   } catch (...) {
-    if (!lock.is_none()) lock.attr("release")();
+    lock.attr("release")();
     throw;
   }
-  if (!lock.is_none()) lock.attr("release")();
+  lock.attr("release")();
   if (ok) recordInputProvenance(snapshot, *result);
   return py::make_tuple(ok, result);
 }
@@ -444,7 +431,7 @@ py::list runStates(const RDKit::ROMol &mol, const py::object &config,
   options.charge = optionalInteger(config.attr("charge"), "charge");
   options.numUnpairedElectrons = optionalInteger(config.attr("numUnpairedElectrons"), "numUnpairedElectrons");
   py::object libObj = config.attr("xtbLibrary");
-  options.libraryPath = libObj.is_none() ? std::string() : std::string(py::extract<std::string>(libObj));
+  options.libraryPath = resolveLibrary(libObj.is_none() ? std::string() : std::string(py::extract<std::string>(libObj)));
   options.keepOverlap = py::extract<bool>(config.attr("keepOverlap"));
   options.espPointsAngstrom = readESPPoints(config.attr("espPointsAngstrom"));
   options.realSpacePointsAngstrom = readESPPoints(config.attr("realSpacePointsAngstrom"));
@@ -466,17 +453,16 @@ py::list runStates(const RDKit::ROMol &mol, const py::object &config,
   if (!ionSpin || !attachSpin) throw std::invalid_argument("Adjacent spins must be explicit");
   RDKit::ROMol snapshot(mol);
   std::vector<XTBResults> results;
-  py::object nativeMod = optionalModule("eled.backends.native");
-  py::object lock = nativeMod.is_none() ? py::object() : nativeMod.attr("_native_lock");
-  if (!lock.is_none()) lock.attr("acquire")();
+  py::object lock = nativeLock();
+  lock.attr("acquire")();
   try {
     ReleaseGIL released;
     results = RDKit::XTBTools::runChargeStates(snapshot, options, *ionSpin, *attachSpin, reuseReference);
   } catch (...) {
-    if (!lock.is_none()) lock.attr("release")();
+    lock.attr("release")();
     throw;
   }
-  if (!lock.is_none()) lock.attr("release")();
+  lock.attr("release")();
   py::list output;
   for (auto &value : results) {
     if (value.success) recordInputProvenance(snapshot, value);

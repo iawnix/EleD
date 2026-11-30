@@ -250,10 +250,10 @@ def CalcLocalBondForceConstantsFromHessian(
         'bonds': bond_rows,
         'extra_pairs': pair_rows,
         'units': {
-            'bond_length_a': 'angstrom',
+            'bond_length_a': 'Angstrom',
             'reduced_mass_amu': 'amu',
             'compliance_bohr2_ha': 'Bohr^2/Hartree',
-            'compliance_a_mdyn': 'angstrom/mDyn',
+            'compliance_a_mdyn': 'Angstrom/mDyn',
             'k_local_ha_bohr2': 'Hartree/Bohr^2',
             'k_local_mdyn_a': 'mDyn/angstrom',
             'omega_local_cm1': 'cm^-1',

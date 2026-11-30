@@ -67,7 +67,7 @@ arr = archive["arrays"]
 | 文件 | 内容 | 缺失值编码 |
 | --- | --- | --- |
 | `manifest.json` | `archive_schema_version`、`protocol_id`（`eled-feature-archive-v1`）、`protocol_sha256`、`eled_version`、`preset`、实际生效的 `options`、`columns`、`num_molecules`、`num_succeeded`、`num_failed`、`coverage_fraction`、`failures`、`engine`、`files_sha256` 与 `user_metadata`。 | 显式 `failures` 列表 |
-| `records.jsonl` | 每个输入分子一行完整 JSON 记录（失败分子同样保留，标记 `status="error"` 及异常类型和消息）。 | `null` + `*_missing` 原因 |
+| `records.jsonl` | 每个输入分子一行完整 JSON 记录（失败分子同样保留，标记 `status="error"` 及异常类型和消息；失败记录按 RDKit 顺序保留 `num_atoms`、`num_bonds`、`atomic_numbers` 和 `bond_pairs`，缺少所需构象时 `coordinates_angstrom` 为 `null`）。归档 schema 版本为 2。 | `null` + `*_missing` 原因 |
 | `molecular_features.csv` | 扁平表格分子特征矩阵（`record_id`、`status`、`num_atoms`、`num_bonds` + 排序后的 `mol_feature_names`）。 | 空字符串 `""`（绝不为 `0`） |
 | `features.npz` | 压缩 NumPy 数组：`record_ids`、`ok_mask`、`mol_feature_names`、`mol_X`、`mol_valid_mask`、`atom_feature_names`、`atom_slices`、`atom_Z`、`atom_coords_a`、`atom_X`、`atom_valid_mask`、`bond_feature_names`、`bond_slices`、`bond_index`、`bond_X`、`bond_valid_mask`；当 `includeEquivariant=True` 时同时包含 `mol_dipole_ebohr`、`mol_quadrupole_ebohr2`、`atom_dipoles_ebohr`、`atom_quadrupoles_ebohr2`。 | `np.nan` 配对 `*_valid_mask == False` |
 

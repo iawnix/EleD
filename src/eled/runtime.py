@@ -195,7 +195,6 @@ def _require_extended_libxtb(path: str) -> dict:
     """Require the single libxtb profile supported by the public calculation API."""
     build = _extended_libxtb_build(path)
     if build is None:
-        from .errors import XTBEnvironmentError
         raise XTBEnvironmentError(
             'eled requires the reviewed extended libxtb build with '
             'basis-export and SCC-diagnostics APIs; run tools/install_native.py '

@@ -61,7 +61,7 @@ def install(bundle, destination):
         prefix = destination/label
         run([runtime/'bin/python', prefix/'bin/conda-unpack'], env=env, cwd=destination)
     patcher = bundle/'patchelf'
-    for relative, original in manifest['rpaths'].items():
+    for relative in manifest['rpaths']:
         binary = destination/relative
         if not binary.is_file(): raise ValueError('missing ELF file: '+relative)
         # conda-unpack relocates each prefix; also repair cross-prefix references

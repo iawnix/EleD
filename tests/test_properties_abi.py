@@ -14,7 +14,6 @@ from rdkit.Chem import AllChem
 
 from eled import (
     CalcESP,
-    DescriptorUnavailableError,
     XTBCalculator,
     XTBResults,
 )

@@ -17,6 +17,7 @@ from rdkit.Chem import Descriptors, rdMolDescriptors
 
 from .calculator import XTBCalculator
 from .electronic_descriptors import CalcXTBDescriptors
+from .errors import XTBError
 from .input import _effective_charge_uhf, _geometry_hash, _ordered_structure_hash, _xyz_from_mol
 from .options import XTBOptions
 from .result import XTBResults
@@ -74,7 +75,8 @@ def CalcMolXTBDescriptors(
         else:
             result = calculator.Calculate(mol)
         values = CalcXTBDescriptors(result, frontierDepth=frontierDepth)
-    except Exception:
+    except (XTBError, ValueError):
+        # Calculation or input failures only; programming errors always propagate.
         if not silent:
             raise
         template = CalcXTBDescriptors(XTBResults(options.method), frontierDepth=frontierDepth)
