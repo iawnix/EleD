@@ -36,6 +36,7 @@ constexpr const char *upstreamGFN0Commit = "33fe381adde775c4992610c0f90d8914b757
 constexpr const char *upstreamD4SHA256 = "5c4022078296e46dfe6a21a36505ec07402bb1eee88448d735c588676dd6e61c";
 constexpr const char *basisPatchSHA256 = "3c18bd5e5c418910e9873e915478458026dba6228cbe19eb0da32fde6f106e2c";
 constexpr const char *scfPatchSHA256 = "d8db37846002ebc19ed6808356cbd83304cc1608915e69956c1a7afc174d18fd";
+constexpr const char *espPatchSHA256 = "aca69861eaf5e25b5437553c1a7f3c6117091c7abc3e6b3ab900109f50b70cd0";
 constexpr const char *propertiesPatchSHA256 = "56ea1fab2c624e37f851ce3d59d11d73d1a9abd6f9553c5464983c36c07ff817";
 constexpr const char *realSpacePatchSHA256 = "3a83f515c689230b58ff161d93df5e95e9bdf430785e3983f9258f38303e6e11";
 constexpr const char *energyPartitionPatchSHA256 = "0d672164c5080b1ae82ff1f8add0a9dcbf6d99b1a151972721b8d1fb4e14a930";
@@ -185,141 +186,95 @@ API &loadAPI(std::string requested) {
   return *found->second;
 }
 
-bool verifyGFN0(const API &api, std::string &commit) {
+bool loadVerifiedBuildManifest(const API &api, boost::property_tree::ptree &record) {
   try {
     const auto prefix = fs::path(api.path).parent_path().parent_path();
-    boost::property_tree::ptree record;
     boost::property_tree::read_json((prefix / "share/xtb/eled/build.json").string(), record);
-    const bool upstream = record.get<std::string>("source.commit", "") == upstreamGFN0Commit &&
-      record.get<std::string>("source.gfn0_fix.kind", "") == "upstream" &&
-      record.get<std::string>("source.gfn0_fix.commit", "") == upstreamGFN0Commit &&
-      record.get<std::string>("source.gfn0_fix.file_sha256", "") == upstreamD4SHA256;
     if (record.get<int>("schema_version", 0) != 1 ||
-        record.get<std::string>("capabilities.native_gfn0", "") != "true" ||
-        !upstream ||
-        fs::canonical(prefix / "lib/libxtb.so") != fs::path(api.path)) return false;
+        fs::canonical(prefix / "lib/libxtb.so") != fs::path(api.path))
+      return false;
     // A slash is literal in ptree paths, but dots in libxtb.so are not.
     const auto &files = record.get_child("files");
     const auto entry = files.find("lib/libxtb.so");
-    if (entry == files.not_found() || entry->second.get_value<std::string>() != api.hash ||
-        sha256(api.path) != api.hash) return false;
-    commit = record.get<std::string>("source.commit", "");
-    return true;
+    return entry != files.not_found() && entry->second.get_value<std::string>() == api.hash &&
+      sha256(api.path) == api.hash;
   } catch (const std::exception &) { return false; }
+}
+
+bool hasVerifiedUpstreamGFN0(const boost::property_tree::ptree &record, std::string &commit) {
+  const bool upstream = record.get<std::string>("source.commit", "") == upstreamGFN0Commit &&
+    record.get<std::string>("source.gfn0_fix.kind", "") == "upstream" &&
+    record.get<std::string>("source.gfn0_fix.commit", "") == upstreamGFN0Commit &&
+    record.get<std::string>("source.gfn0_fix.file_sha256", "") == upstreamD4SHA256;
+  if (record.get<std::string>("capabilities.native_gfn0", "") != "true" || !upstream)
+    return false;
+  commit = record.get<std::string>("source.commit", "");
+  return true;
+}
+
+bool verifyGFN0(const API &api, std::string &commit) {
+  boost::property_tree::ptree record;
+  return loadVerifiedBuildManifest(api, record) && hasVerifiedUpstreamGFN0(record, commit);
+}
+
+bool verifyExtensionABI(const API &api, const char *capabilityKey, const char *extensionKey,
+                        int expectedVersion, const char *expectedPatchSHA256,
+                        int (*versionFn)(), bool requireGFN0 = true) {
+  if (!versionFn) return false;
+  boost::property_tree::ptree record;
+  if (!loadVerifiedBuildManifest(api, record)) return false;
+  std::string commit;
+  if (requireGFN0 && !hasVerifiedUpstreamGFN0(record, commit)) return false;
+  const std::string capPath = std::string("capabilities.") + capabilityKey;
+  const std::string extBase = std::string("source.") + extensionKey + ".";
+  return record.get<int>(capPath, 0) == expectedVersion &&
+    record.get<int>(extBase + "api_version", 0) == expectedVersion &&
+    record.get<std::string>(extBase + "patch_sha256", "") == expectedPatchSHA256 &&
+    versionFn() == expectedVersion;
 }
 
 bool verifyBasis(const API &api) {
-  if (!api.getBasisAPIVersion || !api.setKeepOverlap || !api.getBasisSize || !api.getOverlap || !api.getBasisMap)
+  if (!api.setKeepOverlap || !api.getBasisSize || !api.getOverlap || !api.getBasisMap)
     return false;
-  try {
-    const auto prefix = fs::path(api.path).parent_path().parent_path();
-    boost::property_tree::ptree record;
-    boost::property_tree::read_json((prefix / "share/xtb/eled/build.json").string(), record);
-    const auto &files = record.get_child("files");
-    const auto entry = files.find("lib/libxtb.so");
-    return record.get<int>("schema_version", 0) == 1 &&
-      record.get<int>("capabilities.orbital_basis_api", 0) == 1 &&
-      record.get<int>("source.basis_extension.api_version", 0) == 1 &&
-      record.get<std::string>("source.basis_extension.patch_sha256", "") == basisPatchSHA256 &&
-      fs::canonical(prefix / "lib/libxtb.so") == fs::path(api.path) &&
-      entry != files.not_found() && entry->second.get_value<std::string>() == api.hash &&
-      sha256(api.path) == api.hash && api.getBasisAPIVersion() == 1;
-  } catch (const std::exception &) { return false; }
+  return verifyExtensionABI(api, "orbital_basis_api", "basis_extension", 1, basisPatchSHA256,
+                            api.getBasisAPIVersion, /*requireGFN0=*/false);
 }
 
 bool verifyDiagnostics(const API &api) {
-  if (!api.getSCFAPIVersion || !api.getSCFDiagnostics) return false;
-  try {
-    const auto prefix = fs::path(api.path).parent_path().parent_path();
-    boost::property_tree::ptree record;
-    boost::property_tree::read_json((prefix / "share/xtb/eled/build.json").string(), record);
-    const auto &extension = record.get_child("source.diagnostics_extension");
-    return record.get<int>("schema_version", 0) == 1 &&
-      record.get<int>("capabilities.scf_diagnostics_api", 0) == 1 &&
-      extension.get<int>("api_version", 0) == 1 &&
-      extension.get<std::string>("patch_sha256", "") == scfPatchSHA256 &&
-      api.getSCFAPIVersion() == 1;
-  } catch (const std::exception &) { return false; }
+  if (!api.getSCFDiagnostics) return false;
+  return verifyExtensionABI(api, "scf_diagnostics_api", "diagnostics_extension", 1, scfPatchSHA256,
+                            api.getSCFAPIVersion);
 }
 
 bool verifyESP(const API &api) {
-  if (!api.getESPAPIVersion || !api.setKeepESP || !api.getESP) return false;
-  try {
-    const auto prefix = fs::path(api.path).parent_path().parent_path();
-    boost::property_tree::ptree record;
-    boost::property_tree::read_json((prefix / "share/xtb/eled/build.json").string(), record);
-    std::string commit;
-    return verifyGFN0(api, commit) && record.get<int>("capabilities.esp_api", 0) == 1 &&
-      record.get<int>("source.esp_extension.api_version", 0) == 1 &&
-      record.get<std::string>("source.esp_extension.patch_sha256", "") ==
-        "aca69861eaf5e25b5437553c1a7f3c6117091c7abc3e6b3ab900109f50b70cd0" &&
-      api.getESPAPIVersion() == 1;
-  } catch (const std::exception &) { return false; }
+  if (!api.setKeepESP || !api.getESP) return false;
+  return verifyExtensionABI(api, "esp_api", "esp_extension", 1, espPatchSHA256,
+                            api.getESPAPIVersion);
 }
 
 bool verifyProperties(const API &api) {
-  if (!api.getPropertiesAPIVersion || !api.getEnergyDecomposition ||
-      !api.getPolarizability || !api.getMultipoles || !api.getNuclearESP)
+  if (!api.getEnergyDecomposition || !api.getPolarizability || !api.getMultipoles || !api.getNuclearESP)
     return false;
-  try {
-    const auto prefix = fs::path(api.path).parent_path().parent_path();
-    boost::property_tree::ptree record;
-    boost::property_tree::read_json((prefix / "share/xtb/eled/build.json").string(), record);
-    std::string commit;
-    return verifyGFN0(api, commit) && record.get<int>("capabilities.properties_api", 0) == 1 &&
-      record.get<int>("source.properties_extension.api_version", 0) == 1 &&
-      record.get<std::string>("source.properties_extension.patch_sha256", "") == propertiesPatchSHA256 &&
-      api.getPropertiesAPIVersion() == 1;
-  } catch (const std::exception &) { return false; }
+  return verifyExtensionABI(api, "properties_api", "properties_extension", 1, propertiesPatchSHA256,
+                            api.getPropertiesAPIVersion);
 }
 
 bool verifyRealSpace(const API &api) {
-  if (!api.getRealSpaceAPIVersion || !api.evalRealSpace) return false;
-  try {
-    const auto prefix = fs::path(api.path).parent_path().parent_path();
-    boost::property_tree::ptree record;
-    boost::property_tree::read_json((prefix / "share/xtb/eled/build.json").string(), record);
-    std::string commit;
-    if (!verifyGFN0(api, commit)) return false;
-    const int cap = record.get<int>("capabilities.realspace_api", 0);
-    const int ver = record.get<int>("source.realspace_extension.api_version", 0);
-    const std::string sha = record.get<std::string>("source.realspace_extension.patch_sha256", "");
-    const int live = api.getRealSpaceAPIVersion();
-    if (cap == 2 && ver == 2 && live == 2 && sha == realSpacePatchSHA256) return true;
-    return false;
-  } catch (const std::exception &) { return false; }
+  if (!api.evalRealSpace) return false;
+  return verifyExtensionABI(api, "realspace_api", "realspace_extension", 2, realSpacePatchSHA256,
+                            api.getRealSpaceAPIVersion);
 }
 
 bool verifyEnergyPartition(const API &api) {
-  if (!api.getEnergyPartitionAPIVersion || !api.setKeepEnergyPartition || !api.getEnergyPartition)
-    return false;
-  try {
-    const auto prefix = fs::path(api.path).parent_path().parent_path();
-    boost::property_tree::ptree record;
-    boost::property_tree::read_json((prefix / "share/xtb/eled/build.json").string(), record);
-    std::string commit;
-    return verifyGFN0(api, commit) &&
-      record.get<int>("capabilities.energy_partition_api", 0) == 1 &&
-      record.get<int>("source.energy_partition_extension.api_version", 0) == 1 &&
-      record.get<std::string>("source.energy_partition_extension.patch_sha256", "") == energyPartitionPatchSHA256 &&
-      api.getEnergyPartitionAPIVersion() == 1;
-  } catch (const std::exception &) { return false; }
+  if (!api.setKeepEnergyPartition || !api.getEnergyPartition) return false;
+  return verifyExtensionABI(api, "energy_partition_api", "energy_partition_extension", 1,
+                            energyPartitionPatchSHA256, api.getEnergyPartitionAPIVersion);
 }
 
 bool verifyALMO(const API &api) {
-  if (!api.getALMOAPIVersion || !api.setKeepALMO || !api.evalDensityFock)
-    return false;
-  try {
-    const auto prefix = fs::path(api.path).parent_path().parent_path();
-    boost::property_tree::ptree record;
-    boost::property_tree::read_json((prefix / "share/xtb/eled/build.json").string(), record);
-    std::string commit;
-    return verifyGFN0(api, commit) &&
-      record.get<int>("capabilities.almo_eda_api", 0) == 1 &&
-      record.get<int>("source.almo_eda_extension.api_version", 0) == 1 &&
-      record.get<std::string>("source.almo_eda_extension.patch_sha256", "") == almoPatchSHA256 &&
-      api.getALMOAPIVersion() == 1;
-  } catch (const std::exception &) { return false; }
+  if (!api.setKeepALMO || !api.evalDensityFock) return false;
+  return verifyExtensionABI(api, "almo_eda_api", "almo_eda_extension", 1, almoPatchSHA256,
+                            api.getALMOAPIVersion);
 }
 
 std::string trimString(const std::string &value) {

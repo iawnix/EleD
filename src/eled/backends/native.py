@@ -875,7 +875,7 @@ def _run_xtb_native(
                 **(
                     {
                         'realspace': {
-                            'api_version': getattr(library, 'realspace_api_version', None),
+                            'api_version': library.realspace_api_version,
                             'density_unit': 'e/bohr^3',
                             'alie_unit': 'eV',
                             'virtual_density_unit': '1/bohr^3',

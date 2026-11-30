@@ -36,8 +36,6 @@ def _implementation_identity(interface='native'):
     }
     if interface == 'compiled':
         from . import rdXTBTools
-        if not hasattr(rdXTBTools.XTBResults, 'failureKind'):
-            raise ImportError('compiled adapter is outdated; rebuild rdXTBTools for failure classification')
         identity['compiled_sha256'] = _fingerprint(Path(rdXTBTools.__file__))
     return identity
 

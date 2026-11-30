@@ -447,21 +447,17 @@ py::list runStates(const RDKit::ROMol &mol, const py::object &config,
   options.libraryPath = libObj.is_none() ? std::string() : std::string(py::extract<std::string>(libObj));
   options.keepOverlap = py::extract<bool>(config.attr("keepOverlap"));
   options.espPointsAngstrom = readESPPoints(config.attr("espPointsAngstrom"));
-  if (PyObject_HasAttrString(config.ptr(), "realSpacePointsAngstrom")) {
-    options.realSpacePointsAngstrom = readESPPoints(config.attr("realSpacePointsAngstrom"));
-    options.realSpaceOccupationThreshold = parseReal(
-        py::object(config.attr("realSpaceOccupationThreshold")),
-        "realSpaceOccupationThreshold must be a finite real number");
-    options.realSpaceLEAWindowEV = parseReal(
-        py::object(config.attr("realSpaceLEAWindowEV")),
-        "realSpaceLEAWindowEV must be a finite real number");
-  }
-  if (PyObject_HasAttrString(config.ptr(), "solvent")) {
-    options.solvent = parseOptionalSolvent(config.attr("solvent"));
-    options.solvationModel = py::extract<std::string>(config.attr("solvationModel"));
-    auto gridOpt = optionalInteger(config.attr("solvationGrid"), "solvationGrid");
-    options.solvationGrid = gridOpt ? *gridOpt : 230;
-  }
+  options.realSpacePointsAngstrom = readESPPoints(config.attr("realSpacePointsAngstrom"));
+  options.realSpaceOccupationThreshold = parseReal(
+      py::object(config.attr("realSpaceOccupationThreshold")),
+      "realSpaceOccupationThreshold must be a finite real number");
+  options.realSpaceLEAWindowEV = parseReal(
+      py::object(config.attr("realSpaceLEAWindowEV")),
+      "realSpaceLEAWindowEV must be a finite real number");
+  options.solvent = parseOptionalSolvent(config.attr("solvent"));
+  options.solvationModel = py::extract<std::string>(config.attr("solvationModel"));
+  auto gridOpt = optionalInteger(config.attr("solvationGrid"), "solvationGrid");
+  options.solvationGrid = gridOpt ? *gridOpt : 230;
   applySettings(options, py::object(config.attr("maxIterations")),
                 py::object(config.attr("accuracy")),
                 py::object(config.attr("electronicTemperature")));

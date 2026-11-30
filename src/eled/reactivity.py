@@ -143,7 +143,7 @@ def _population_model(scheme):
 
 
 def _result_charge_model(result):
-    model = getattr(result, 'chargeModel', None)
+    model = result.chargeModel
     if model and model != 'unknown':
         return model
     return _charge_model_for_method(result.method)
