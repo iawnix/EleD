@@ -141,6 +141,97 @@ def test_build_and_load_validation_errors(tmp_path: Path):
         eled.LoadFeatureArchive(bad_schema_dir)
 
 
+def test_build_archive_failed_records_none_and_nonfinite_coords(tmp_path: Path, monkeypatch):
+    bad_nan = _embed_3d('O', seed=3)
+    bad_nan.GetConformer().SetAtomPosition(0, Point3D(float('nan'), 0.0, 0.0))
+    bad_2d = Chem.AddHs(Chem.MolFromSmiles('CC'))
+
+    monkeypatch.setattr(
+        'eled.feature_archive.RunXTBBatch',
+        lambda mols, **kwargs: [
+            TypeError('expected RDKit Mol'),
+            ValueError('non-finite coordinates'),
+            ValueError('missing conformer'),
+        ],
+    )
+
+    out_dir = tmp_path / 'failed_edge_cases'
+    manifest = eled.BuildFeatureArchive(
+        [None, bad_nan, bad_2d],
+        out_dir,
+        preset='fast_singlepoint',
+        recordIds=['none_mol', 'nan_mol', 'no_conf'],
+    )
+    assert manifest['num_molecules'] == 3
+    assert manifest['num_succeeded'] == 0
+    assert manifest['num_failed'] == 3
+
+    loaded = eled.LoadFeatureArchive(out_dir, verifyChecksums=True, loadRecords=True)
+    rec_none, rec_nan, rec_no_conf = loaded['records']
+    assert rec_none['status'] == 'error'
+    assert rec_none['num_atoms'] is None
+    assert rec_none['num_bonds'] is None
+    assert rec_none['atomic_numbers'] == []
+    assert rec_none['bond_pairs'] == []
+    assert rec_none['coordinates_angstrom'] is None
+
+    for rec, mol in ((rec_nan, bad_nan), (rec_no_conf, bad_2d)):
+        assert rec['status'] == 'error'
+        assert rec['num_atoms'] == mol.GetNumAtoms()
+        assert rec['num_bonds'] == mol.GetNumBonds()
+        assert rec['atomic_numbers'] == [a.GetAtomicNum() for a in mol.GetAtoms()]
+        assert rec['bond_pairs'] == [[b.GetBeginAtomIdx(), b.GetEndAtomIdx()] for b in mol.GetBonds()]
+        assert rec['coordinates_angstrom'] is None
+
+    with (out_dir / 'molecular_features.csv').open('r', encoding='utf-8') as fh:
+        rows = list(csv.reader(fh))
+    assert rows[1][:4] == ['none_mol', 'error', '', '']
+    assert rows[2][:4] == ['nan_mol', 'error', str(bad_nan.GetNumAtoms()), str(bad_nan.GetNumBonds())]
+
+
+def test_build_archive_raises_on_column_length_mismatch(tmp_path: Path, monkeypatch):
+    mol = _embed_3d('O', seed=5)
+    monkeypatch.setattr('eled.feature_archive.RunXTBBatch', lambda mols, **kwargs: [object()])
+
+    def fake_extract_bad_atom(*args, **kwargs):
+        return {
+            'protocol_id': eled.FEATURE_ARCHIVE_PROTOCOL,
+            'schema_version': 2,
+            'preset': 'fast_singlepoint',
+            'record_id': 'h2o',
+            'status': 'ok',
+            'num_atoms': mol.GetNumAtoms(),
+            'num_bonds': mol.GetNumBonds(),
+            'atomic_numbers': [a.GetAtomicNum() for a in mol.GetAtoms()],
+            'bond_pairs': [[b.GetBeginAtomIdx(), b.GetEndAtomIdx()] for b in mol.GetBonds()],
+            'coordinates_angstrom': [[0.0, 0.0, 0.0]] * mol.GetNumAtoms(),
+            'molecular': {'xtb_energy_ha': -5.0},
+            'molecular_missing': {},
+            'atoms': {'q_e': [0.0]},  # wrong length: 1 != 3
+            'atoms_missing': {},
+            'bonds': {},
+            'bonds_missing': {},
+            'equivariant': None,
+            'complex_eda': None,
+            'audit': {'quality_status': 'ok'},
+            'provenance': {'eled_version': '0.18.0'},
+        }
+
+    monkeypatch.setattr('eled.feature_archive._extract_feature_record_from_result', fake_extract_bad_atom)
+    with pytest.raises(ValueError, match="feature column 'q_e' has 1 rows, expected 3"):
+        eled.BuildFeatureArchive([mol], tmp_path / 'bad_atom_col', preset='fast_singlepoint', includeEquivariant=False)
+
+    def fake_extract_bad_bond(*args, **kwargs):
+        rec = fake_extract_bad_atom(*args, **kwargs)
+        rec['atoms'] = {'q_e': [0.0, 0.0, 0.0]}
+        rec['bonds'] = {'wbo': [1.0]}  # wrong length: 1 != 2
+        return rec
+
+    monkeypatch.setattr('eled.feature_archive._extract_feature_record_from_result', fake_extract_bad_bond)
+    with pytest.raises(ValueError, match="feature column 'wbo' has 1 rows, expected 2"):
+        eled.BuildFeatureArchive([mol], tmp_path / 'bad_bond_col', preset='fast_singlepoint', includeEquivariant=False)
+
+
 @pytest.mark.integration
 @pytest.mark.skipif(not _has_extended_xtb(), reason='extended libxtb not available')
 def test_extract_fast_singlepoint_and_electronic_full():
@@ -257,6 +348,10 @@ def test_build_and_load_archive_roundtrip_with_failure_and_tamper(tmp_path: Path
     assert loaded['manifest']['protocol_sha256'] == manifest['protocol_sha256']
     assert len(loaded['records']) == 3
     assert [r['status'] for r in loaded['records']] == ['ok', 'ok', 'error']
+    failed = loaded['records'][2]
+    assert failed['num_atoms'] == bad_2d.GetNumAtoms() > 0
+    assert failed['atomic_numbers'] == [a.GetAtomicNum() for a in bad_2d.GetAtoms()]
+    assert failed['bond_pairs'] == [[b.GetBeginAtomIdx(), b.GetEndAtomIdx()] for b in bad_2d.GetBonds()]
 
     arr = loaded['arrays']
     assert arr['record_ids'].tolist() == ['h2o', 'etoh', 'bad_2d']

@@ -8,14 +8,12 @@ import pytest
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-import eled
 from eled import (
     CalcAtomicEnergyPartition,
     CalcEnergyDecomposition,
     CalcFragmentEnergyPartition,
     DescriptorUnavailableError,
     XTBCalculator,
-    XTBOptions,
     XTBResults,
 )
 from eled.runtime import _find_xtb_library, _native_energy_partition_build

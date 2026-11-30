@@ -8,7 +8,6 @@ from rdkit import Chem
 from rdkit.Chem import AllChem
 from rdkit.Geometry import Point3D
 
-import eled
 from eled import (
     CalcAtomicOrbitalEnergies,
     CalcBondDensityTopology,
@@ -105,6 +104,15 @@ def test_catalog_roles_representations_and_filter_contract():
     status = DescriptorStatus()
 
     assert status['exploratory'] == []
+    catalog_names = {name for fields in cat.values() for name in fields}
+    status_names = {name for names in status.values() for name in names}
+    assert catalog_names == status_names, (
+        f'without status: {sorted(catalog_names - status_names)}; '
+        f'status without catalog entry: {sorted(status_names - catalog_names)}'
+    )
+    assert all(
+        'angstrom' not in meta['unit'] for fields in cat.values() for meta in fields.values()
+    ), 'catalog units spell Angstrom with a capital A'
     valid_roles = {'descriptor', 'audit'}
     valid_reps = {'scalar_invariant', 'equivariant_tensor', 'pairwise_matrix', 'variable_orbital'}
     for sec, fields in cat.items():

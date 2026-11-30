@@ -20,14 +20,13 @@ import hashlib
 import importlib.metadata
 import io
 import json
-import os
 from pathlib import Path
-import tempfile
 import time
 from typing import Any
 
 import numpy as np
 
+from ._fileio import _atomic_write
 from .almo_eda import CalcALMOEDA
 from .batch import RunXTBBatch
 from .calculator import XTBCalculator
@@ -39,7 +38,7 @@ from .realspace import CalcNCIDescriptors
 from .reports import CalcDescriptorReport
 
 FEATURE_ARCHIVE_PROTOCOL = 'eled-feature-archive-v1'
-FEATURE_ARCHIVE_SCHEMA_VERSION = 1
+FEATURE_ARCHIVE_SCHEMA_VERSION = 2
 
 __all__ = [
     'FEATURE_ARCHIVE_PROTOCOL',
@@ -174,36 +173,46 @@ def _normalize_fragments_for_iqa(fragments: Any) -> dict[str, list[int]]:
     return {f'frag_{i}': list(map(int, v)) for i, v in enumerate(fragments)}
 
 
+def _structure_fields(mol: Any, confId: int) -> dict[str, Any]:
+    """Return atom/bond identity in RDKit order; coordinates are None without a finite conformer."""
+    if mol is None or not hasattr(mol, 'GetNumAtoms'):
+        return {
+            'num_atoms': None,
+            'num_bonds': None,
+            'atomic_numbers': [],
+            'bond_pairs': [],
+            'coordinates_angstrom': None,
+        }
+    natoms = int(mol.GetNumAtoms())
+    conf_ids = [conf.GetId() for conf in mol.GetConformers()]
+    coords: list[list[float]] | None = None
+    if conf_ids and (confId == -1 or confId in conf_ids):
+        positions = np.asarray(mol.GetConformer(confId).GetPositions(), dtype=np.float64)
+        if positions.shape == (natoms, 3) and bool(np.all(np.isfinite(positions))):
+            coords = [[float(x), float(y), float(z)] for x, y, z in positions]
+    return {
+        'num_atoms': natoms,
+        'num_bonds': int(mol.GetNumBonds()),
+        'atomic_numbers': [int(a.GetAtomicNum()) for a in mol.GetAtoms()],
+        'bond_pairs': [[int(b.GetBeginAtomIdx()), int(b.GetEndAtomIdx())] for b in mol.GetBonds()],
+        'coordinates_angstrom': coords,
+    }
+
+
+def _column_value(column: Any, index: int, count: int, name: str) -> Any:
+    if column is None:
+        return None
+    if len(column) != count:
+        raise ValueError(f'feature column {name!r} has {len(column)} rows, expected {count}')
+    return column[index]
+
+
 def _atomic_write_text(path: Path, text: str) -> None:
-    with tempfile.NamedTemporaryFile(
-        mode='w', encoding='utf-8', newline='', dir=path.parent, delete=False
-    ) as handle:
-        tmp = Path(handle.name)
-        try:
-            handle.write(text)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
-    try:
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    _atomic_write(path, lambda handle: handle.write(text))
 
 
 def _atomic_write_npz(path: Path, payload: Mapping[str, Any]) -> None:
-    with tempfile.NamedTemporaryFile(
-        mode='wb', suffix='.npz', dir=path.parent, delete=False
-    ) as handle:
-        tmp = Path(handle.name)
-        try:
-            np.savez_compressed(handle, **payload)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
-    try:
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    _atomic_write(path, lambda handle: np.savez_compressed(handle, **payload), binary=True, suffix='.npz')
 
 
 @lru_cache(maxsize=1)
@@ -439,15 +448,12 @@ def _extract_feature_record_from_result(
     includeRawReport: bool,
     started: float,
 ) -> dict[str, Any]:
-    natoms = int(mol.GetNumAtoms())
-    nbonds = int(mol.GetNumBonds())
-    conf = mol.GetConformer(sp_opts.confId)
-    coords = [
-        [float(conf.GetAtomPosition(i).x), float(conf.GetAtomPosition(i).y), float(conf.GetAtomPosition(i).z)]
-        for i in range(natoms)
-    ]
-    atomic_numbers = [int(a.GetAtomicNum()) for a in mol.GetAtoms()]
-    bond_pairs = [[int(b.GetBeginAtomIdx()), int(b.GetEndAtomIdx())] for b in mol.GetBonds()]
+    structure = _structure_fields(mol, sp_opts.confId)
+    natoms = structure['num_atoms']
+    nbonds = structure['num_bonds']
+    atomic_numbers = structure['atomic_numbers']
+    bond_pairs = structure['bond_pairs']
+    coords = structure['coordinates_angstrom']
 
     iqa_frags = _normalize_fragments_for_iqa(fragments) if fragments is not None else None
     report = CalcDescriptorReport(
@@ -743,11 +749,8 @@ def BuildFeatureArchive(
                 'record_id': rid,
                 'status': 'error',
                 'error': err,
-                'num_atoms': 0,
-                'num_bonds': 0,
-                'atomic_numbers': [],
-                'bond_pairs': [],
-                'coordinates_angstrom': [],
+                # Failed records keep the input identity and RDKit atom/bond mapping.
+                **_structure_fields(mol, effective_opts.confId),
                 'molecular': {},
                 'molecular_missing': {},
                 'atoms': {},
@@ -803,8 +806,7 @@ def BuildFeatureArchive(
                 row_vals = []
                 row_valids = []
                 for name in atom_col_names:
-                    col = r['atoms'].get(name)
-                    v = col[a_i] if col is not None and a_i < len(col) else None
+                    v = _column_value(r['atoms'].get(name), a_i, na, name)
                     if v is not None:
                         row_vals.append(float(v))
                         row_valids.append(True)
@@ -820,8 +822,7 @@ def BuildFeatureArchive(
                 row_vals = []
                 row_valids = []
                 for name in bond_col_names:
-                    col = r['bonds'].get(name)
-                    v = col[b_i] if col is not None and b_i < len(col) else None
+                    v = _column_value(r['bonds'].get(name), b_i, nb, name)
                     if v is not None:
                         row_vals.append(float(v))
                         row_valids.append(True)
@@ -858,8 +859,8 @@ def BuildFeatureArchive(
         writer.writerow([
             r['record_id'],
             r['status'],
-            r['num_atoms'],
-            r['num_bonds'],
+            '' if r['num_atoms'] is None else r['num_atoms'],
+            '' if r['num_bonds'] is None else r['num_bonds'],
             *('' if r['molecular'].get(c) is None else repr(r['molecular'][c]) for c in mol_col_names),
         ])
     _atomic_write_text(csv_path, csv_buf.getvalue())

@@ -272,10 +272,9 @@ def CalcDirectedSurfaceDescriptors(
 
     if hba_atoms:
         fib = _fibonacci_directions(int(hbaPointsPerAtom))
-        owners_all, origins_all, dirs_all, tcell_all = _voronoi_ray_limits(coords, fib)
+        _, origins_all, dirs_all, tcell_all = _voronoi_ray_limits(coords, fib)
         n_dir = len(fib)
         for a_pos, atom_idx in enumerate(hba_atoms):
-            sl = slice(atom_idx * n_dir, (atom_idx + 1) * n_dir)
             for k in range(n_dir):
                 g_i = atom_idx * n_dir + k
                 ray_origins.append(origins_all[g_i])
@@ -645,7 +644,7 @@ def CalcDirectedSurfaceDescriptors(
             'v_hbd_max_au': 'Hartree/e',
             'v_hba_min_au': 'Hartree/e',
             'v_pi_max_au': 'Hartree/e',
-            'radius_a': 'angstrom',
+            'radius_a': 'Angstrom',
             'angle_from_axis_deg': 'degree',
             'alie_ev': 'eV',
             'alie_min_ev': 'eV',

@@ -739,7 +739,8 @@ def _run_xtb_native(
         library.check(environment, "orbital extraction")
         energies_ev = tuple(value * HARTREE_TO_EV for value in orbital_energies)
         occupation_values = tuple(float(value) for value in occupations)
-        homo, lumo = _frontier_energies(energies_ev, occupation_values, None, unpaired)
+        num_electrons = int(round(sum(occupation_values)))
+        homo, lumo = _frontier_energies(energies_ev, occupation_values, num_electrons, unpaired)
         esp = library.esp_data(environment, results, espPointsAngstrom) if espPointsAngstrom else {}
         realspace = (
             library.realspace_data(
@@ -804,7 +805,7 @@ def _run_xtb_native(
             totalEnergyHartree=float(energy.value),
             homoLumoGapEV=(lumo - homo if homo is not None and lumo is not None else None),
             numOrbitals=int(nao.value),
-            numElectrons=int(round(sum(occupation_values))),
+            numElectrons=num_electrons,
             numUnpairedElectrons=int(unpaired),
             orbitalEnergiesEV=energies_ev,
             orbitalOccupancies=occupation_values,

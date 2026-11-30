@@ -18,7 +18,7 @@ Boost 1.90 SDK。完整的锁定安装见 [install.md](install.md)。SDK 和 xTB
 ```bash
 conda create --yes --prefix "$PWD/.rdxtb-build-env" --file locks/linux-64/rdxtb-sdk.txt
 conda activate "$PWD/.rdxtb-build-env"
-ELED_BUILD_RDXTB=1 RDXTB_XTB_PREFIX="$PWD/.xtb-native" python -m pip install --no-deps --no-build-isolation -e .
+ELED_BUILD_RDXTB=1 RDXTB_XTB_PREFIX="$PWD/.xtb-rdkit" python -m pip install --no-deps --no-build-isolation -e .
 ```
 
 该环境会安装 RDKit 及其 C++ 开发头文件/库、Boost、NumPy、OpenSSL、C++ 编译器、CMake 和
@@ -37,7 +37,7 @@ Python 适配器。仅有 pip 安装的 RDKit wheel 并不提供这里需要的 
 启动 Python 前先选定扩展安装：
 
 ```bash
-source .xtb-native/activate.sh
+source .xtb-rdkit/activate.sh
 ```
 
 C++ 核心会在**加载任何参数之前**校验完整的构建清单、审查过的上游修复身份、基组导出和
@@ -176,7 +176,7 @@ C++ 核心不需要 Python 运行时。单独配置并安装：
 cmake -S . -B build/core -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" \
-  -DRDXTB_XTB_PREFIX="$PWD/.xtb-native" \
+  -DRDXTB_XTB_PREFIX="$PWD/.xtb-rdkit" \
   -DRDXTB_BUILD_PYTHON=OFF \
   -DCMAKE_INSTALL_PREFIX="$PWD/build/rdxtb-sdk"
 cmake --build build/core --parallel 4
@@ -216,7 +216,7 @@ if (!RDKit::XTBTools::runMol(mol, result, options)) {
 ## 验证
 
 ```bash
-source .xtb-native/activate.sh
+source .xtb-rdkit/activate.sh
 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 ELED_REQUIRE_RDXTB=1 \
   python -m pytest -q
 python examples/rdxtb_tools.py

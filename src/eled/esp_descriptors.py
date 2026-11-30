@@ -201,11 +201,11 @@ def GenerateESPSurfaceGrid(
         'area_weight_formula': '4 * pi * (scale * r_vdw_i)^2 / pointsPerAtom',
     }
     units = {
-        'points_angstrom': 'angstrom',
+        'points_angstrom': 'Angstrom',
         'atom_indices': 'index',
-        'area_weights_a2': 'angstrom^2',
+        'area_weights_a2': 'Angstrom^2',
         'shell_scales': 'dimensionless',
-        'total_area_a2': 'angstrom^2',
+        'total_area_a2': 'Angstrom^2',
     }
     invariance = (
         'deterministic and translation invariant; Fibonacci sphere axes are fixed '

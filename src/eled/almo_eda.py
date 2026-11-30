@@ -43,7 +43,6 @@ where:
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import replace
 import json
 from numbers import Integral
 from typing import Any
@@ -243,6 +242,15 @@ def _diis_extrapolate(fock_hist: list[np.ndarray], err_hist: list[np.ndarray]) -
     return 0.5 * (F_extrap + F_extrap.T)
 
 
+
+def _required_term(result: Any, attr: str) -> float:
+    """Return a method-applicable energy term; a missing value is an engine contract error."""
+    value = getattr(result, attr)
+    if value is None:
+        raise XTBRunError(f'ALMO-EDA requires {attr} from the extended properties ABI')
+    return float(value)
+
+
 def _solve_almo_scf(
     S: np.ndarray,
     eval_fn: Callable[[np.ndarray], dict[str, Any]],
@@ -302,13 +310,14 @@ def _solve_almo_scf(
     err_hist: list[np.ndarray] = []
     converged = False
     used_backtracking = False
-    last_de = float('inf')
+    last_de: float | None = None
     iterations = 0
+    stop_reason = 'max_iterations'
 
     ga, gb, g_vec, g_max = _grad(F_curr, Ta_curr, Tb_curr)
     if g_max < grad_tol:
         converged = True
-        last_de = 0.0
+        stop_reason = 'initial_gradient_below_tolerance'
 
     for it in range(1, max_iter + 1):
         if converged:
@@ -348,7 +357,7 @@ def _solve_almo_scf(
             err_hist.clear()
             # Recompute gradient at best state.
             F_best = np.asarray(best_res['fock'], dtype=np.float64)
-            ga_b, gb_b, _, g_max_b = _grad(F_best, best_Ta, best_Tb)
+            ga_b, gb_b, _, _ = _grad(F_best, best_Ta, best_Tb)
             descended = False
             step = 0.5
             while step >= 1e-6:
@@ -367,12 +376,9 @@ def _solve_almo_scf(
                     break
                 step *= 0.5
             if not descended:
-                if g_max_b < 20.0 * grad_tol:
-                    Ta_curr, Tb_curr, P_curr, res_curr, E_curr = best_Ta, best_Tb, best_P, best_res, best_E
-                    F_curr = F_best
-                    g_max = g_max_b
-                    last_de = 0.0
-                    converged = True
+                # No descent below the best energy at any step: stop on the best
+                # state without claiming convergence; callers see stop_reason.
+                stop_reason = 'line_search_no_descent'
                 break
 
         last_de = abs(E_next - E_curr)
@@ -388,6 +394,7 @@ def _solve_almo_scf(
         ga, gb, g_vec, g_max = _grad(F_curr, Ta_curr, Tb_curr)
         if last_de < energy_tol and g_max < grad_tol:
             converged = True
+            stop_reason = 'converged'
             break
 
     # Guarantee best variational state is returned (never worse than E_FRZ).
@@ -400,7 +407,9 @@ def _solve_almo_scf(
         'eval': best_res,
         'converged': bool(converged),
         'iterations': int(iterations),
-        'final_delta_e_ha': float(last_de if np.isfinite(last_de) else 0.0),
+        # None when no completed iteration defines an energy change.
+        'final_delta_e_ha': last_de,
+        'stop_reason': stop_reason,
         'final_gradient_max': float(final_g_max),
         'used_backtracking': bool(used_backtracking),
     }
@@ -475,7 +484,7 @@ def _compute_directional_ct(
 
         occ_canon: list[tuple[np.ndarray, np.ndarray]] = []
         vir_canon: list[tuple[np.ndarray, np.ndarray]] = []
-        for idx, (aos_i, T_blk) in enumerate(zip(frag_aos, T_blocks)):
+        for aos_i, T_blk in zip(frag_aos, T_blocks):
             if T_blk.shape[1] > 0:
                 S_ii = S[np.ix_(aos_i, aos_i)]
                 F_ii = F_almo[np.ix_(aos_i, aos_i)]
@@ -1064,19 +1073,19 @@ def CalcALMOEDA(
     delta_e_es_frz = promol_es - mono_es_sum
 
     # Dispersion (GFN2: scD4 2-body at P_0 + geometry-only 3-body ATM; GFN1: D3 geometry-only).
-    mono_disp_sum = sum(float(rec['res'].dispersionEnergyHartree or 0.0) for rec in mono_records)
+    mono_disp_sum = sum(_required_term(rec['res'], 'dispersionEnergyHartree') for rec in mono_records)
     if method_name == 'GFN2-xTB':
-        complex_disp_3b = float(complex_res.dispersionEnergyHartree or 0.0) - float(scf_e['e_disp_2b_ha'])
+        complex_disp_3b = _required_term(complex_res, 'dispersionEnergyHartree') - float(scf_e['e_disp_2b_ha'])
         promol_disp = float(promol_e['e_disp_2b_ha']) + complex_disp_3b
     else:
-        promol_disp = float(complex_res.dispersionEnergyHartree or 0.0)
+        promol_disp = _required_term(complex_res, 'dispersionEnergyHartree')
     delta_e_disp_frz = promol_disp - mono_disp_sum
 
     # Halogen bond (GFN1 only; None in GFN2).
     missing: dict[str, str] = {}
     if method_name == 'GFN1-xTB':
-        mono_xb_sum = sum(float(rec['res'].halogenBondEnergyHartree or 0.0) for rec in mono_records)
-        delta_e_xb: float | None = float(complex_res.halogenBondEnergyHartree or 0.0) - mono_xb_sum
+        mono_xb_sum = sum(_required_term(rec['res'], 'halogenBondEnergyHartree') for rec in mono_records)
+        delta_e_xb: float | None = _required_term(complex_res, 'halogenBondEnergyHartree') - mono_xb_sum
     else:
         delta_e_xb = None
         missing['delta_e_xb'] = 'not_applicable_to_gfn2'
@@ -1090,8 +1099,8 @@ def CalcALMOEDA(
         missing['delta_g_solv_frz'] = 'gas_phase_no_solvation'
 
     # Repulsion, Pauli orthogonalization, CN-dependent promolecule H0 shift, and total Pauli.
-    mono_rep_sum = sum(float(rec['res'].repulsionEnergyHartree or 0.0) for rec in mono_records)
-    delta_e_rep = float(complex_res.repulsionEnergyHartree or 0.0) - mono_rep_sum
+    mono_rep_sum = sum(_required_term(rec['res'], 'repulsionEnergyHartree') for rec in mono_records)
+    delta_e_rep = _required_term(complex_res, 'repulsionEnergyHartree') - mono_rep_sum
     mono_h0_sum = sum(float(rec['eval']['energies']['e_h0_ha']) for rec in mono_records)
     delta_e_h0_promol = float(promol_e['e_h0_ha']) - mono_h0_sum
     delta_e_pauli_ortho = float(frz_e['e_el_ha']) - float(promol_e['e_el_ha'])
@@ -1105,8 +1114,10 @@ def CalcALMOEDA(
 
     if not almo_sol['converged']:
         warnings_list.append(
-            f'ALMO-SCF reached maxAlmoIterations={maxAlmoIterations} without full convergence '
-            f'(final |dE|={almo_sol["final_delta_e_ha"]:.3e} Ha, max|G|={almo_sol["final_gradient_max"]:.3e}).'
+            f'ALMO-SCF stopped without convergence (maxAlmoIterations={maxAlmoIterations}, '
+            f'stop_reason={almo_sol["stop_reason"]}, final |dE|='
+            + ('undefined' if almo_sol['final_delta_e_ha'] is None else f'{almo_sol["final_delta_e_ha"]:.3e} Ha')
+            + f', max|G|={almo_sol["final_gradient_max"]:.3e}).'
         )
     if dir_ct['near_degenerate_gap']:
         warnings_list.append(
@@ -1223,7 +1234,8 @@ def CalcALMOEDA(
         'convergence': {
             'almo_converged': bool(almo_sol['converged']),
             'almo_iterations': int(almo_sol['iterations']),
-            'almo_final_delta_e_ha': float(almo_sol['final_delta_e_ha']),
+            'almo_final_delta_e_ha': almo_sol['final_delta_e_ha'],
+            'almo_stop_reason': almo_sol['stop_reason'],
             'almo_final_gradient_max': float(almo_sol['final_gradient_max']),
             'used_backtracking': bool(almo_sol['used_backtracking']),
         },

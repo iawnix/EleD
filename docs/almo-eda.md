@@ -47,6 +47,11 @@ backtracking safeguard:
 
 $$\Delta E_{\text{POL}} = E[\mathbf{P}_{\text{ALMO}}] - E[\mathbf{P}_{\text{FRZ}}] \le 0$$
 
+`convergence.almo_converged` is `True` only when both the energy change and the
+projected gradient meet their tolerances. Otherwise the lowest-energy ALMO state is
+returned with `almo_stop_reason` (`max_iterations` or `line_search_no_descent`) and a
+warning; `almo_final_delta_e_ha` is `None` when no iteration completed.
+
 ### 3. Variational Charge Transfer ($\Delta E_{\text{CT}} \le 0$) & Directional Breakdown
 
 Removing the block-locality constraint yields the exact variational charge-transfer

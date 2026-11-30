@@ -15,9 +15,7 @@ class CMakeBuild(build_ext):
         output = Path(self.get_ext_fullpath(ext.name)).resolve().parent
         build = Path(self.build_temp).resolve() / 'rdxtb'
         prefix = Path(os.environ.get('RDXTB_RDKIT_PREFIX', sys.prefix)).resolve()
-        local_xtb = ROOT / '.xtb-native'
-        if not local_xtb.is_dir():
-            local_xtb = ROOT / '.xtb-rdkit'
+        local_xtb = ROOT / '.xtb-rdkit'
         xtb = Path(os.environ.get('RDXTB_XTB_PREFIX',
                                  local_xtb if local_xtb.is_dir() else prefix)).resolve()
         args = ['cmake', '-S', str(ROOT), '-B', str(build), '-G', 'Ninja',

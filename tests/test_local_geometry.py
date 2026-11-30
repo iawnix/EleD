@@ -135,13 +135,14 @@ def test_cremer_pople_planar_chair_and_fourier_mode():
         for mol in (ring(n, heights=heights), moved(ring(n, heights=heights))):
             report = CalcRingPuckering(mol, range(n))
             assert report['values']['q_total_a'] == pytest.approx(np.linalg.norm(heights), abs=1e-12)
-            mode_sum = sum(m['q_a']**2 for m in report['modes'])
+            mode_sum = sum(v**2 for k, v in report['values'].items() if k.startswith('mode_') and k.endswith('_q_a'))
             mode_sum += report['values'].get('q_alternating_a', 0)**2
             assert mode_sum == pytest.approx(np.dot(heights, heights), abs=1e-12)
     chair = ring(heights=.3*(-1.)**np.arange(6))
     report = CalcRingPuckering(chair, range(6))
     assert report['values']['q_total_a'] == pytest.approx(np.sqrt(6)*.3)
-    assert report['modes'][0]['phi_deg'] is None
+    assert report['values']['mode_2_phi_deg'] is None
+    assert report['missing']['mode_2_phi_deg'] == 'zero_mode_amplitude'
     assert report['values']['theta_deg'] == pytest.approx(180.)
 
 
@@ -183,6 +184,15 @@ def test_canonical_selection_schema_and_local_geometry_batch():
     rows = RunLocalGeometryBatch([mol, mol], selection, homa={'benzene': {}})
     assert len(rows) == 2 and all(row['schema_version'] == 2 for row in rows)
     assert all('homa:benzene' in row['reports'] for row in rows)
+    # returnErrors captures ValueError only; programming errors propagate.
+    too_small = Chem.MolFromSmiles('CC')
+    err_rows = RunLocalGeometryBatch([too_small], selection, homa={'benzene': {}}, returnErrors=True)
+    assert err_rows[0]['errors']['molecule']['type'] == 'ValueError'
+    no_conf = Chem.MolFromSmiles('c1ccccc1')
+    conf_rows = RunLocalGeometryBatch([no_conf], selection, homa={'benzene': {}}, returnErrors=True)
+    assert conf_rows[0]['errors']['homa:benzene']['type'] == 'ValueError'
+    with pytest.raises(KeyError):
+        RunLocalGeometryBatch([mol], selection, sterimol={'ring': {}}, returnErrors=True)
     with pytest.raises(ValueError):
         NormalizeSelections(mol, {'rings': {'bad': [0, 2, 1, 3, 4, 5]}})
 
@@ -207,5 +217,6 @@ def test_fused_rings_conformer_ids_and_missing_puckering_schema():
     degenerate = CalcRingPuckering(mol, range(6))
     assert degenerate['values'].keys() == good['values'].keys()
     assert all(v is None for v in degenerate['values'].values())
-    assert degenerate['modes'][0]['q_a'] is None
+    assert degenerate['values']['mode_2_q_a'] is None
+    assert degenerate['missing']['mode_2_q_a'] == 'ring_normal_undefined'
     json.dumps(degenerate, allow_nan=False)

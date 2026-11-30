@@ -15,7 +15,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def calculate(library):
-    import numpy as np
     from rdkit import Chem
     from eled import XTBCalculator, CalcOrbitalPopulations
     from eled.runtime import _fingerprint

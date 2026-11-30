@@ -110,6 +110,8 @@ j=0..N−1，法向平行于
 m=2..floor((N−1)/2) 模式的余弦和正弦分量分别为
 `sqrt(2/N)*sum(z_j*cos(2*pi*m*j/N))` 和
 `-sqrt(2/N)*sum(z_j*sin(2*pi*m*j/N))`。
+每个模式 m 以扁平字段 `mode_{m}_q_a`（振幅）和 `mode_{m}_phi_deg`（相位）输出，
+`units` 与 `missing` 使用相同的键。
 偶数环另有带符号模式 `sum((-1)^j*z_j)/sqrt(N)`。
 总起伏 Q 为 `sqrt(sum(z_j**2))`。六元环还返回
 `theta=atan2(q2,q3)`，范围 0–180 度。相位为 0–360 度，依赖环的起点和方向。

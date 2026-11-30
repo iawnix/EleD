@@ -5,13 +5,12 @@ from copy import deepcopy
 import csv
 import io
 import json
-import os
 from pathlib import Path
-import tempfile
 
 import numpy as np
 from rdkit import Chem
 
+from ._fileio import _atomic_write
 from .density_descriptors import (
     CalcDensityMatrix,
     CalcFrontierBondDescriptors,
@@ -51,7 +50,7 @@ from .properties import (
 from .realspace import CalcRealSpaceProperties
 from .result import XTBResults
 
-DESCRIPTOR_VERSION = '1.6'
+DESCRIPTOR_VERSION = '1.7'
 SCHEMA_VERSION = 2
 
 _EXTENDED_SCALAR_UNITS = (
@@ -101,11 +100,11 @@ def DescriptorColumns(frontierDepth=2):
             ('ipr', 'dimensionless'),
             ('pr', 'dimensionless'),
             ('ent_nat', 'nat'),
-            *[(f'c{a}_a', 'angstrom') for a in 'xyz'],
+            *[(f'c{a}_a', 'Angstrom') for a in 'xyz'],
         ]:
             units[f'{label}_{field}'] = unit
     units['hl_ovlp'] = 'dimensionless'
-    units['hl_dist_a'] = 'angstrom'
+    units['hl_dist_a'] = 'Angstrom'
     for label in ('sum', 'min', 'max', 'mean', 'sd', 'abs'):
         units[f'xtb_cm5_q_{label}_e'] = 'e'
     for key, unit in _EXTENDED_SCALAR_UNITS:
@@ -728,17 +727,5 @@ def ExportDescriptorReports(reports, path, *, format=None):
             writer.writerow(row)
         text = output.getvalue()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode='w', encoding='utf-8', newline='', dir=path.parent, delete=False
-    ) as handle:
-        temporary = Path(handle.name)
-        try:
-            handle.write(text)
-        except BaseException:
-            temporary.unlink(missing_ok=True)
-            raise
-    try:
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    _atomic_write(path, lambda handle: handle.write(text))
     return path

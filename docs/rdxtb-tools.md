@@ -22,7 +22,7 @@ described there, then:
 ```bash
 conda create --yes --prefix "$PWD/.rdxtb-build-env" --file locks/linux-64/rdxtb-sdk.txt
 conda activate "$PWD/.rdxtb-build-env"
-ELED_BUILD_RDXTB=1 RDXTB_XTB_PREFIX="$PWD/.xtb-native" python -m pip install --no-deps --no-build-isolation -e .
+ELED_BUILD_RDXTB=1 RDXTB_XTB_PREFIX="$PWD/.xtb-rdkit" python -m pip install --no-deps --no-build-isolation -e .
 ```
 
 The environment installs RDKit, its C++ development headers/libraries, Boost,
@@ -46,7 +46,7 @@ and 2. This ABI version is not the xTB program version.
 Select the extended installation before launching Python:
 
 ```bash
-source .xtb-native/activate.sh
+source .xtb-rdkit/activate.sh
 ```
 
 The C++ core verifies the complete build manifest, reviewed upstream repair
@@ -205,7 +205,7 @@ The C++ core needs no Python runtime. Configure and install it separately:
 cmake -S . -B build/core -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" \
-  -DRDXTB_XTB_PREFIX="$PWD/.xtb-native" \
+  -DRDXTB_XTB_PREFIX="$PWD/.xtb-rdkit" \
   -DRDXTB_BUILD_PYTHON=OFF \
   -DCMAKE_INSTALL_PREFIX="$PWD/build/rdxtb-sdk"
 cmake --build build/core --parallel 4
@@ -247,7 +247,7 @@ Runtime loading uses `dlopen`; there is no link-time dependency on libxtb.
 ## Validation
 
 ```bash
-source .xtb-native/activate.sh
+source .xtb-rdkit/activate.sh
 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 ELED_REQUIRE_RDXTB=1 \
   python -m pytest -q
 python examples/rdxtb_tools.py

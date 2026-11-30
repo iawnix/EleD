@@ -14,13 +14,13 @@ From the checkout on Linux x86-64:
 ```bash
 conda create --yes --prefix "$PWD/.xtb-build-env" --file locks/linux-64/xtb-toolchain.txt
 conda run --no-capture-output --prefix "$PWD/.xtb-build-env" \
-  python tools/build_patched_xtb.py "$PWD/.xtb-native-0.5" \
+  python tools/build_patched_xtb.py "$PWD/.xtb-rdkit" \
   --dependency-prefix "$PWD/.xtb-build-env" --jobs 4
-source .xtb-native-0.5/activate.sh
+source .xtb-rdkit/activate.sh
 ```
 
 The compiler environment is separate from the RDKit runtime/SDK. Keep both it
-and `.xtb-native-0.5` installed: local binaries resolve compiler and numerical
+and `.xtb-rdkit` installed: local binaries resolve compiler and numerical
 libraries through their RPATHs. These binaries are not portable distributions.
 The build disables `WITH_TBLITE` and `WITH_CPCMX`; xTB's own ALPB/GBSA implicit
 solvation remains in the engine and is exposed through `XTBOptions(solvent=...)`.
@@ -44,7 +44,7 @@ and ESP C ABI/CLI comparisons before writing capability
 metadata. There is no skip-tests option. The installation includes:
 
 ```text
-.xtb-native-0.5/
+.xtb-rdkit/
   source/                     # pinned source and visible local diff
   build/                      # upstream build and C diagnostics
   lib/libxtb.so

@@ -1,4 +1,4 @@
-# Installing EleD 0.12
+# Installing EleD
 
 The installer sets up RDKit, EleD, its project-built xTB calculation library
 (`libxtb`) and the `rdXTBTools` C++ extension. The xTB build includes EleD’s
@@ -60,8 +60,8 @@ Since 0.9.1, a venv created from the standard runtime with
 This supports isolated research dependencies without modifying the locked runtime:
 
 ```bash
-.eled/runtime/bin/python -m venv --system-site-packages build/research-env
-build/research-env/bin/python -I -m eled doctor --check native --keep-overlap
+.eled/runtime/bin/python -m venv --system-site-packages research/.eas-env
+research/.eas-env/bin/python -I -m eled doctor --check native --keep-overlap
 ```
 
 Library discovery checks the venv, then its base Python prefix, then environment
@@ -182,10 +182,10 @@ To reproduce an independent artifact directory in the standard environment:
 
 ```bash
 python tools/build_release.py --compiled --xtb-prefix "$CONDA_PREFIX" \
-  --output build/release-0.12.0
-python tools/check_wheel.py build/release-0.12.0/compiled/*.whl \
+  --output build/release
+python tools/check_wheel.py build/release/compiled/*.whl \
   --kind compiled --check compiled --check native --keep-overlap \
-  --output build/release-0.12.0/installed.json
+  --output build/release/installed.json
 ```
 
 Choose a new/empty output directory. Wheels contain the adapter, not copies of

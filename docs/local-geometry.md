@@ -129,6 +129,8 @@ For modes m=2..floor((N−1)/2), cosine and sine components are
 `-sqrt(2/N)*sum(z_j*sin(2*pi*m*j/N))`.
 Even rings additionally have the signed alternating mode
 `sum((-1)^j*z_j)/sqrt(N)`. Q is `sqrt(sum(z_j**2))`.
+Each mode m is reported as flat values `mode_{m}_q_a` (amplitude) and
+`mode_{m}_phi_deg` (phase), with matching `units` and `missing` keys.
 Six-membered rings report `theta=atan2(q2,q3)` in [0,180] degrees.
 Mode phases use [0,360) degrees and depend on the ring start and direction.
 Amplitudes below 1e-10 Angstrom have undefined phases. Planar six-membered rings

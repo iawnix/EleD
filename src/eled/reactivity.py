@@ -290,66 +290,33 @@ def CalcReactivityDescriptors(
     omega_minus = values.get('omega_minus_ev')
     omega_plus = values.get('omega_plus_ev')
     softness_sq = softness * softness if softness is not None else None
-    atoms = []
-    for i in range(len(plus)):
-        om_loc = float(omega_minus * minus[i]) if omega_minus is not None else None
-        op_loc = float(omega_plus * plus[i]) if omega_plus is not None else None
-        atoms.append({
-            'atom_index': i,
-            'f_plus': float(plus[i]),
-            'f_minus': float(minus[i]),
-            'f_radical': float(radical[i]),
-            'dual': float(dual[i]),
-            's_loc_1ev': float(softness * plus[i]) if softness is not None else None,
-            'omega_loc_ev': float(electrophilicity * plus[i]) if electrophilicity is not None else None,
-            'n_loc_1ev': float(softness * minus[i]) if softness is not None else None,
+
+    def local(indices):
+        """Condensed local descriptors for one atom or the sum over an atom group."""
+        f_plus, f_minus = float(plus[indices].sum()), float(minus[indices].sum())
+        f_dual = float(dual[indices].sum())
+        om_loc = float(omega_minus * f_minus) if omega_minus is not None else None
+        op_loc = float(omega_plus * f_plus) if omega_plus is not None else None
+        return {
+            'f_plus': f_plus,
+            'f_minus': f_minus,
+            'f_radical': float(radical[indices].sum()),
+            'dual': f_dual,
+            's_loc_1ev': float(softness * f_plus) if softness is not None else None,
+            'omega_loc_ev': float(electrophilicity * f_plus) if electrophilicity is not None else None,
+            'n_loc_1ev': float(softness * f_minus) if softness is not None else None,
             'omega_minus_loc_ev': om_loc,
             'omega_plus_loc_ev': op_loc,
             'delta_omega_loc_ev': float(op_loc - om_loc) if (op_loc is not None and om_loc is not None) else None,
-            's2_loc_1ev2': float(softness_sq * dual[i]) if softness_sq is not None else None,
-        })
-    report['atoms'] = atoms
-    report['fragments'] = {
-        name: {
-            'atom_indices': indices.tolist(),
-            'f_plus': float(plus[indices].sum()),
-            'f_minus': float(minus[indices].sum()),
-            'f_radical': float(radical[indices].sum()),
-            'dual': float(dual[indices].sum()),
-            's_loc_1ev': float(softness * plus[indices].sum()) if softness is not None else None,
-            'omega_loc_ev': float(electrophilicity * plus[indices].sum()) if electrophilicity is not None else None,
-            'n_loc_1ev': float(softness * minus[indices].sum()) if softness is not None else None,
-            'omega_minus_loc_ev': float(omega_minus * minus[indices].sum()) if omega_minus is not None else None,
-            'omega_plus_loc_ev': float(omega_plus * plus[indices].sum()) if omega_plus is not None else None,
-            'delta_omega_loc_ev': (
-                float(omega_plus * plus[indices].sum() - omega_minus * minus[indices].sum())
-                if (omega_plus is not None and omega_minus is not None)
-                else None
-            ),
-            's2_loc_1ev2': float(softness_sq * dual[indices].sum()) if softness_sq is not None else None,
+            's2_loc_1ev2': float(softness_sq * f_dual) if softness_sq is not None else None,
         }
-        for name, indices in groups.items()
+
+    report['atoms'] = [{'atom_index': i, **local([i])} for i in range(len(plus))]
+    report['fragments'] = {
+        name: {'atom_indices': indices.tolist(), **local(indices)} for name, indices in groups.items()
     }
     report['reaction_sites'] = {
-        name: {
-            'atom_indices': list(indices),
-            'f_plus': float(plus[list(indices)].sum()),
-            'f_minus': float(minus[list(indices)].sum()),
-            'f_radical': float(radical[list(indices)].sum()),
-            'dual': float(dual[list(indices)].sum()),
-            's_loc_1ev': float(softness * plus[list(indices)].sum()) if softness is not None else None,
-            'omega_loc_ev': float(electrophilicity * plus[list(indices)].sum()) if electrophilicity is not None else None,
-            'n_loc_1ev': float(softness * minus[list(indices)].sum()) if softness is not None else None,
-            'omega_minus_loc_ev': float(omega_minus * minus[list(indices)].sum()) if omega_minus is not None else None,
-            'omega_plus_loc_ev': float(omega_plus * plus[list(indices)].sum()) if omega_plus is not None else None,
-            'delta_omega_loc_ev': (
-                float(omega_plus * plus[list(indices)].sum() - omega_minus * minus[list(indices)].sum())
-                if (omega_plus is not None and omega_minus is not None)
-                else None
-            ),
-            's2_loc_1ev2': float(softness_sq * dual[list(indices)].sum()) if softness_sq is not None else None,
-        }
-        for name, indices in sites.items()
+        name: {'atom_indices': list(indices), **local(list(indices))} for name, indices in sites.items()
     }
     report['unassigned_atom_indices'] = sorted(
         set(range(len(plus))) - set(i for group in groups.values() for i in group)
