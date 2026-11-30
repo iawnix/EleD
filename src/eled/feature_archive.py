@@ -174,14 +174,22 @@ def _normalize_fragments_for_iqa(fragments: Any) -> dict[str, list[int]]:
 
 
 def _structure_fields(mol: Any, confId: int) -> dict[str, Any]:
-    """Return atom/bond identity in RDKit order; coordinates are None without the conformer."""
+    """Return atom/bond identity in RDKit order; coordinates are None without a finite conformer."""
+    if mol is None or not hasattr(mol, 'GetNumAtoms'):
+        return {
+            'num_atoms': None,
+            'num_bonds': None,
+            'atomic_numbers': [],
+            'bond_pairs': [],
+            'coordinates_angstrom': None,
+        }
     natoms = int(mol.GetNumAtoms())
     conf_ids = [conf.GetId() for conf in mol.GetConformers()]
+    coords: list[list[float]] | None = None
     if conf_ids and (confId == -1 or confId in conf_ids):
-        positions = mol.GetConformer(confId).GetPositions()
-        coords = [[float(x), float(y), float(z)] for x, y, z in positions]
-    else:
-        coords = None
+        positions = np.asarray(mol.GetConformer(confId).GetPositions(), dtype=np.float64)
+        if positions.shape == (natoms, 3) and bool(np.all(np.isfinite(positions))):
+            coords = [[float(x), float(y), float(z)] for x, y, z in positions]
     return {
         'num_atoms': natoms,
         'num_bonds': int(mol.GetNumBonds()),
@@ -851,8 +859,8 @@ def BuildFeatureArchive(
         writer.writerow([
             r['record_id'],
             r['status'],
-            r['num_atoms'],
-            r['num_bonds'],
+            '' if r['num_atoms'] is None else r['num_atoms'],
+            '' if r['num_bonds'] is None else r['num_bonds'],
             *('' if r['molecular'].get(c) is None else repr(r['molecular'][c]) for c in mol_col_names),
         ])
     _atomic_write_text(csv_path, csv_buf.getvalue())

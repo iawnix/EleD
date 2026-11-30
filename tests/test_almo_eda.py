@@ -12,9 +12,11 @@ from eled.almo_eda import (
     _almo_gradient_blocks,
     _assemble_full_T,
     _compute_directional_ct,
+    _required_term,
     _solve_almo_scf,
     _spin_density_and_metric_inv,
 )
+from eled.errors import XTBRunError
 from eled.runtime import _find_xtb_library, _native_almo_eda_build
 
 
@@ -204,6 +206,8 @@ def test_synthetic_almo_gradient_and_stoll_solver_variational():
         max_iter=80, energy_tol=1e-12, grad_tol=1e-9,
     )
     assert sol['converged']
+    assert sol['stop_reason'] == 'converged'
+    assert sol['final_delta_e_ha'] is not None
     assert sol['final_gradient_max'] < 1e-8
     e_frz = res0['energies']['e_total_ha']
     e_almo = sol['eval']['energies']['e_total_ha']
@@ -234,6 +238,87 @@ def test_synthetic_almo_gradient_and_stoll_solver_variational():
         for ch in pair['covp_channels']:
             assert ch['delta_e_ha'] <= 1e-12
             assert ch['delta_q_e'] >= -1e-12
+
+
+def test_almo_solver_stop_reasons_strict_convergence_and_required_terms():
+    S = np.eye(4, dtype=np.float64)
+    frag_aos = [np.array([0, 1]), np.array([2, 3])]
+    T_init = [np.array([[1.0], [0.0]]), np.array([[1.0], [0.0]])]
+
+    # 1. Initial gradient already below tolerance -> converged with undefined delta E (None).
+    F_diag = np.diag([-1.0, 1.0, -1.0, 1.0])
+    sol_init = _solve_almo_scf(
+        S,
+        lambda P: {'energies': {'e_total_ha': -2.0, 'e_el_ha': -2.0}, 'fock': F_diag},
+        T_init,
+        T_init,
+        frag_aos,
+        closed_shell=True,
+        max_iter=10,
+        energy_tol=1e-10,
+        grad_tol=1e-6,
+    )
+    assert sol_init['converged'] is True
+    assert sol_init['iterations'] == 0
+    assert sol_init['final_delta_e_ha'] is None
+    assert sol_init['stop_reason'] == 'initial_gradient_below_tolerance'
+
+    # 2. Small non-zero gradient (within old 20x tolerance) where trial steps never descend:
+    # must NOT be marked converged and must report line_search_no_descent.
+    F_off = np.array([
+        [-1.0, 5e-6, 0.0, 0.0],
+        [5e-6, 1.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+    calls = 0
+
+    def non_descending_eval(P):
+        nonlocal calls
+        calls += 1
+        energy = -2.0 if calls == 1 else -1.5
+        return {'energies': {'e_total_ha': energy, 'e_el_ha': energy}, 'fock': F_off}
+
+    sol_no_desc = _solve_almo_scf(
+        S,
+        non_descending_eval,
+        T_init,
+        T_init,
+        frag_aos,
+        closed_shell=True,
+        max_iter=5,
+        energy_tol=1e-10,
+        grad_tol=1e-6,
+    )
+    assert sol_no_desc['converged'] is False
+    assert sol_no_desc['stop_reason'] == 'line_search_no_descent'
+    assert sol_no_desc['final_delta_e_ha'] is None
+    assert sol_no_desc['used_backtracking'] is True
+
+    # 3. max_iter=0 with non-zero gradient -> max_iterations with final_delta_e_ha=None.
+    sol_max = _solve_almo_scf(
+        S,
+        lambda P: {'energies': {'e_total_ha': -2.0, 'e_el_ha': -2.0}, 'fock': F_off},
+        T_init,
+        T_init,
+        frag_aos,
+        closed_shell=True,
+        max_iter=0,
+        energy_tol=1e-10,
+        grad_tol=1e-6,
+    )
+    assert sol_max['converged'] is False
+    assert sol_max['stop_reason'] == 'max_iterations'
+    assert sol_max['final_delta_e_ha'] is None
+
+    # 4. Missing method-applicable energy terms raise XTBRunError instead of entering as 0.0.
+    class _DummyRes:
+        dispersionEnergyHartree = None
+        repulsionEnergyHartree = 1.25
+
+    assert _required_term(_DummyRes(), 'repulsionEnergyHartree') == pytest.approx(1.25)
+    with pytest.raises(XTBRunError, match='dispersionEnergyHartree'):
+        _required_term(_DummyRes(), 'dispersionEnergyHartree')
 
 
 def test_almo_input_validation_guards():

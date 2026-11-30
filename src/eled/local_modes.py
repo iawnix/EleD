@@ -255,7 +255,7 @@ def CalcLocalBondForceConstantsFromHessian(
             'compliance_bohr2_ha': 'Bohr^2/Hartree',
             'compliance_a_mdyn': 'Angstrom/mDyn',
             'k_local_ha_bohr2': 'Hartree/Bohr^2',
-            'k_local_mdyn_a': 'mDyn/angstrom',
+            'k_local_mdyn_a': 'mDyn/Angstrom',
             'omega_local_cm1': 'cm^-1',
             'max_atom_gradient_ha_bohr': 'Hartree/Bohr',
         },

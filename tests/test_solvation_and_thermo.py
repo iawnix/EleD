@@ -8,7 +8,7 @@ import pytest
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-from eled import OptimizeXTB, XTBCacheKey, XTBCalculator, XTBOptions
+from eled import OptimizeXTB, XTBCacheKey, XTBCalculator, XTBOptions, XTBResults
 from eled.errors import XTBEnvironmentError
 from eled.runtime import _find_xtb_library, _native_properties_build
 from eled.solvation import CalcSolvationDescriptors
@@ -95,6 +95,21 @@ def test_solvation_and_thermo_input_guards():
     ):
         with pytest.raises(ValueError):
             CalcVibrationalThermochemistry(mol, **bad)
+
+
+def test_thermochemistry_requires_spin_provenance(monkeypatch):
+    atom = _make_mol('[Ne]', seed=1)
+    fake = XTBResults(
+        method='GFN2-xTB',
+        totalEnergyHartree=-1.0,
+        numUnpairedElectrons=None,
+        gradientHartreePerBohr=((0.0, 0.0, 0.0),),
+        dipoleAtomicUnits=(0.0, 0.0, 0.0),
+    )
+    monkeypatch.setattr('eled.thermochemistry._resolve_options', lambda opts: opts)
+    monkeypatch.setattr('eled.thermochemistry._run_xtb_native', lambda *args, **kwargs: fake)
+    with pytest.raises(ValueError, match='numUnpairedElectrons'):
+        CalcVibrationalThermochemistry(atom)
 
 
 # ---------------------------------------------------------------------------

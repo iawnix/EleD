@@ -169,6 +169,11 @@ def test_calc_mol_xtb_descriptors_missing_val_silent_and_cache(monkeypatch):
     assert suppressed['xtb_energy_ha'] == -999.0
     assert suppressed['xtb_cm5_q_sd_e'] == -999.0
 
+    # Programming errors must propagate even when silent=True.
+    monkeypatch.setattr('eled.calculator._run_xtb', lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError('bug')))
+    with pytest.raises(RuntimeError, match='bug'):
+        CalcMolXTBDescriptors(mol, silent=True)
+
 
 def test_register_rdkit_properties_deduplicates_and_survives_gc(monkeypatch):
     mol = _water()

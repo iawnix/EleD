@@ -1115,7 +1115,7 @@ def CalcALMOEDA(
     if not almo_sol['converged']:
         warnings_list.append(
             f'ALMO-SCF stopped without convergence (maxAlmoIterations={maxAlmoIterations}, '
-            f'(stop_reason={almo_sol["stop_reason"]}, final |dE|='
+            f'stop_reason={almo_sol["stop_reason"]}, final |dE|='
             + ('undefined' if almo_sol['final_delta_e_ha'] is None else f'{almo_sol["final_delta_e_ha"]:.3e} Ha')
             + f', max|G|={almo_sol["final_gradient_max"]:.3e}).'
         )

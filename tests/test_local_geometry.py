@@ -184,6 +184,15 @@ def test_canonical_selection_schema_and_local_geometry_batch():
     rows = RunLocalGeometryBatch([mol, mol], selection, homa={'benzene': {}})
     assert len(rows) == 2 and all(row['schema_version'] == 2 for row in rows)
     assert all('homa:benzene' in row['reports'] for row in rows)
+    # returnErrors captures ValueError only; programming errors propagate.
+    too_small = Chem.MolFromSmiles('CC')
+    err_rows = RunLocalGeometryBatch([too_small], selection, homa={'benzene': {}}, returnErrors=True)
+    assert err_rows[0]['errors']['molecule']['type'] == 'ValueError'
+    no_conf = Chem.MolFromSmiles('c1ccccc1')
+    conf_rows = RunLocalGeometryBatch([no_conf], selection, homa={'benzene': {}}, returnErrors=True)
+    assert conf_rows[0]['errors']['homa:benzene']['type'] == 'ValueError'
+    with pytest.raises(KeyError):
+        RunLocalGeometryBatch([mol], selection, sterimol={'ring': {}}, returnErrors=True)
     with pytest.raises(ValueError):
         NormalizeSelections(mol, {'rings': {'bad': [0, 2, 1, 3, 4, 5]}})
 

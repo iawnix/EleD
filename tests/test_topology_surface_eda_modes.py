@@ -121,6 +121,10 @@ def test_local_bond_force_constants_analytical_diatomic_and_rotation_invariance(
     assert b0['k_local_mdyn_a'] == pytest.approx(k_au * HARTREE_BOHR2_TO_MDYN_A, rel=1e-12)
     assert b0['compliance_bohr2_ha'] == pytest.approx(1.0 / k_au, rel=1e-12)
     assert b0['omega_local_cm1'] > 4000.0
+    assert out['units']['bond_length_a'] == 'Angstrom'
+    assert out['units']['compliance_a_mdyn'] == 'Angstrom/mDyn'
+    assert out['units']['k_local_mdyn_a'] == 'mDyn/Angstrom'
+    assert all('angstrom' not in u for u in out['units'].values())
     json.dumps(out, allow_nan=False)
 
     # Non-positive force constant (inverted saddle Hessian) -> omega_local_cm1 is None with explicit missing!
