@@ -130,3 +130,29 @@ def test_compiled_settings_reject_invalid_values_before_library_lookup(kwargs):
     mol,_=sample()
     with pytest.raises(ValueError):
         module.RunMol(mol,xtbLibrary='/missing/libxtb.so',**kwargs)
+
+
+def test_descriptor_report_numpy_mci_selectionset_epart_and_closed_shell_quality():
+    import numpy as np
+    from eled import AssessDescriptorQuality, NormalizeSelections
+    from eled.energy_partition import _normalize_fragments
+    mol, r = sample()
+    rep = CalcDescriptorReport(mol, r, mciRings={'pair': np.array([0, 1], dtype=np.int64)})
+    assert rep['analysis_settings']['mciRings'] == {'pair': [0, 1]}
+    assert all(type(i) is int for i in rep['analysis_settings']['mciRings']['pair'])
+    json.dumps(rep, allow_nan=False)
+
+    sel = NormalizeSelections(mol, {'atoms': {'a': [0], 'b': [1]}})
+    assert _normalize_fragments(sel, mol.GetNumAtoms()) == [('a', [0]), ('b', [1])]
+
+    # Closed-shell uhf=0 with homo_occ=1.0 and no LUMO must flag fractional_frontier_occupation.
+    half_filled = replace(
+        r,
+        numOrbitals=1,
+        numUnpairedElectrons=0,
+        numElectrons=2,
+        orbitalEnergiesEV=(-5.0,),
+        orbitalOccupancies=(1.0,),
+    )
+    q = AssessDescriptorQuality(half_filled)
+    assert any(f['code'] == 'fractional_frontier_occupation' for f in q['flags'])

@@ -289,3 +289,11 @@ def test_render_fragment_analysis_links_summary_field_and_handles_no_fragments()
     html_single = RenderFragmentAnalysis(mol, no_frag, atomField='q_e')
     assert html_single.count('<section>') == 1
     assert 'eled-colorbar-grad' in html_single
+
+
+def test_unsigned_charge_difference_fields_are_not_signed():
+    from eled.visualization import _SIGNED_FIELDS
+    assert 'delta_q_e' not in _SIGNED_FIELDS
+    assert 'delta_cm5_q_e' not in _SIGNED_FIELDS
+    assert 'signed_delta_q_e' in _SIGNED_FIELDS
+    assert 'signed_delta_cm5_q_e' in _SIGNED_FIELDS

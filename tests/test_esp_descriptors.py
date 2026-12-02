@@ -222,6 +222,8 @@ def test_analytical_politzer_murray_unweighted_and_weighted():
     assert desc['sigma2_neg_kcalmol2'] == pytest.approx(0.0001 * c * c, rel=1e-12)
     assert desc['sigma2_tot_kcalmol2'] == pytest.approx(0.0005 * c * c, rel=1e-12)
     assert desc['nu_sigma2_kcalmol2'] == pytest.approx(0.00008 * c * c, rel=1e-12)
+    assert desc['units']['v_max_kcalmol'] == 'kcal/(mol*e)'
+    assert desc['units']['sigma2_tot_kcalmol2'] == '(kcal/(mol*e))^2'
 
     # Per-atom checks in original RDKit order.
     assert len(desc['atoms']) == 2

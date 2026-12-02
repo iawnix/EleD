@@ -319,6 +319,8 @@ def _normalize_fragments(
     fragments: Mapping[str, Sequence[int]] | Sequence[Sequence[int]],
     natoms: int,
 ) -> list[tuple[str, list[int]]]:
+    if hasattr(fragments, 'atoms') and isinstance(getattr(fragments, 'atoms'), Mapping):
+        fragments = fragments.atoms
     items: list[tuple[str, Sequence[int]]]
     if isinstance(fragments, Mapping):
         if not fragments:

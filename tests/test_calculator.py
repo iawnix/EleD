@@ -41,3 +41,25 @@ def test_calculator_rejects_unknown_options():
         XTBCalculator(not_an_option=True)
     with pytest.raises(TypeError, match='unknown XTBCalculator override'):
         XTBCalculator().Calculate(object(), not_an_option=True)
+
+
+def test_xtb_options_validates_and_normalizes_charge_and_spin():
+    import json
+    import numpy as np
+    from eled import RunConformerAnalysis, XTBOptions
+    opts = XTBOptions(charge=np.int64(1), numUnpairedElectrons=np.int64(2))
+    assert type(opts.charge) is int and opts.charge == 1
+    assert type(opts.numUnpairedElectrons) is int and opts.numUnpairedElectrons == 2
+    assert json.loads(json.dumps(opts.ToDict()))['charge'] == 1
+    for bad in (
+        {'charge': True},
+        {'charge': '0'},
+        {'charge': 2**40},
+        {'numUnpairedElectrons': True},
+        {'numUnpairedElectrons': -1},
+        {'numUnpairedElectrons': 2**40},
+    ):
+        with pytest.raises(ValueError):
+            XTBOptions(**bad)
+    with pytest.raises(ValueError, match='boltzmannTemperature'):
+        RunConformerAnalysis(object(), boltzmannTemperature='300')

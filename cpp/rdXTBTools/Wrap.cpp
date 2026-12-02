@@ -42,12 +42,12 @@ py::object espValues(const XTBResults &r) {
   if (r.espValuesAU.empty()) throw std::invalid_argument("ESP was not sampled; pass espPointsAngstrom");
   return array(r.espValuesAU, {static_cast<npy_intp>(r.espValuesAU.size())});
 }
-std::vector<double> readESPPoints(const py::object &value) {
+std::vector<double> readESPPoints(const py::object &value, const char *name = "espPointsAngstrom") {
   if (value.is_none()) return {};
   PyObject *rawObj = PyArray_FromAny(value.ptr(), nullptr, 0, 0, NPY_ARRAY_ENSUREARRAY, nullptr);
   if (!rawObj) {
     PyErr_Clear();
-    throw std::invalid_argument("espPointsAngstrom must be a real [npoints, 3] array");
+    throw std::invalid_argument(std::string(name) + " must be a real [npoints, 3] array");
   }
   py::handle<> rawHandle(rawObj);
   auto *raw = reinterpret_cast<PyArrayObject *>(rawObj);
@@ -59,9 +59,9 @@ std::vector<double> readESPPoints(const py::object &value) {
   }
   const char kind = PyArray_DESCR(raw)->kind;
   if ((kind != 'i' && kind != 'u' && kind != 'f') || ndim != 2 || dims[1] != 3)
-    throw std::invalid_argument("espPointsAngstrom must be a real [npoints, 3] array");
+    throw std::invalid_argument(std::string(name) + " must be a real [npoints, 3] array");
   if (dims[0] > static_cast<npy_intp>(std::numeric_limits<int>::max()))
-    throw std::invalid_argument("espPointsAngstrom must be finite and fit the C API point count");
+    throw std::invalid_argument(std::string(name) + " must be finite and fit the C API point count");
   PyObject *contigObj = PyArray_FROM_OTF(rawObj, NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
   if (!contigObj) py::throw_error_already_set();
   py::handle<> contigHandle(contigObj);
@@ -71,7 +71,7 @@ std::vector<double> readESPPoints(const py::object &value) {
   std::vector<double> output(data, data + total);
   for (double v : output) {
     if (!std::isfinite(v))
-      throw std::invalid_argument("espPointsAngstrom must be finite and fit the C API point count");
+      throw std::invalid_argument(std::string(name) + " must be finite and fit the C API point count");
   }
   return output;
 }
@@ -158,6 +158,7 @@ MAP_GETTER(shellAtoms, shellAtomMap)
 MAP_GETTER(shellL, shellAngularMomenta)
 #undef MAP_GETTER
 bool hasOverlap(const XTBResults &r) { return r.success && !r.overlapMatrix.empty(); }
+bool hasOrbitalCoefficients(const XTBResults &r) { return r.success && !r.orbitalCoefficients.empty(); }
 bool hasEnergyDecomp(const XTBResults &r) { return r.success && r.energyDecompositionFlags != 0; }
 bool hasPolarizability(const XTBResults &r) { return r.success && r.polarizabilityAvailable; }
 bool hasMultipoles(const XTBResults &r) { return r.success && r.multipolesAvailable; }
@@ -386,8 +387,8 @@ py::tuple run(const RDKit::ROMol &mol, int confId, const std::string &method,
   options.keepOrbitalCoefficients = keepCoefficients;
   options.keepOverlap = keepOverlap;
   options.keepEnergyPartition = keepEnergyPartition;
-  options.espPointsAngstrom = readESPPoints(espPointsAngstrom);
-  options.realSpacePointsAngstrom = readESPPoints(realSpacePointsAngstrom);
+  options.espPointsAngstrom = readESPPoints(espPointsAngstrom, "espPointsAngstrom");
+  options.realSpacePointsAngstrom = readESPPoints(realSpacePointsAngstrom, "realSpacePointsAngstrom");
   options.realSpaceOccupationThreshold = parseReal(
       realSpaceOccupationThreshold, "realSpaceOccupationThreshold must be a finite real number");
   options.realSpaceLEAWindowEV = parseReal(
@@ -433,8 +434,9 @@ py::list runStates(const RDKit::ROMol &mol, const py::object &config,
   py::object libObj = config.attr("xtbLibrary");
   options.libraryPath = resolveLibrary(libObj.is_none() ? std::string() : std::string(py::extract<std::string>(libObj)));
   options.keepOverlap = py::extract<bool>(config.attr("keepOverlap"));
-  options.espPointsAngstrom = readESPPoints(config.attr("espPointsAngstrom"));
-  options.realSpacePointsAngstrom = readESPPoints(config.attr("realSpacePointsAngstrom"));
+  options.keepEnergyPartition = py::extract<bool>(config.attr("keepEnergyPartition"));
+  options.espPointsAngstrom = readESPPoints(config.attr("espPointsAngstrom"), "espPointsAngstrom");
+  options.realSpacePointsAngstrom = readESPPoints(config.attr("realSpacePointsAngstrom"), "realSpacePointsAngstrom");
   options.realSpaceOccupationThreshold = parseReal(
       py::object(config.attr("realSpaceOccupationThreshold")),
       "realSpaceOccupationThreshold must be a finite real number");
@@ -520,6 +522,7 @@ BOOST_PYTHON_MODULE(rdXTBTools) {
       .def_readonly("inputProvenanceJSON", &XTBResults::inputProvenanceJSON)
       .def_readonly("initialization", &XTBResults::initialization)
       .add_property("overlapRetained", hasOverlap)
+      .add_property("orbitalCoefficientsRetained", hasOrbitalCoefficients)
       .def("GetOverlapMatrix", overlap)
       .def("GetAOAtomMap", aoAtoms)
       .def("GetAOShellMap", aoShells)
@@ -535,6 +538,8 @@ BOOST_PYTHON_MODULE(rdXTBTools) {
       .def("GetESPPoints", espPoints, "Copy of ESP points in Angstrom, [point,xyz].")
       .def("GetESPValues", espValues, "Copy of ESP in Hartree/e, [point].")
       .def_readonly("realSpaceExportVerified", &XTBResults::realSpaceExportVerified)
+      .def_readonly("realSpaceOccupationThreshold", &XTBResults::realSpaceOccupationThreshold)
+      .def_readonly("realSpaceLEAWindowEV", &XTBResults::realSpaceLEAWindowEV)
       .add_property("realSpaceSampled", hasRealSpace)
       .def("GetRealSpacePoints", realSpacePoints, "Copy of real-space points in Angstrom, [point,xyz].")
       .def("GetRealSpaceDensity", realSpaceDensity, "Copy of valence electron density in e/Bohr^3, [point].")

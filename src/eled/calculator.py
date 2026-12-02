@@ -86,6 +86,7 @@ def _calculate(mol: Any, options: XTBOptions, interface: str = 'native') -> XTBR
         accuracy=options.accuracy,
         electronicTemperature=options.electronicTemperature,
         keepOverlap=options.keepOverlap,
+        keepEnergyPartition=options.keepEnergyPartition,
         espPointsAngstrom=options.espPointsAngstrom or None,
         solvent=options.solvent,
         solvationModel=options.solvationModel,

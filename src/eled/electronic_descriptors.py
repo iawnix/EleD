@@ -89,6 +89,8 @@ def _as_result(result) -> XTBResults:
             shellAngularMomenta=shell_l,
             aoPDirections=_native_p_directions(ao_shells, shell_l),
         )
+    elif getattr(result, 'orbitalCoefficientsRetained', False):
+        fields['orbitalCoefficients'] = tuple(map(tuple, result.GetOrbitalCoefficients()))
     metadata = dict(json.loads(result.inputProvenanceJSON))
     engine = _engine_identity('native', result.libraryPath)
     engine.update(source_commit=result.sourceCommit, api_version=result.apiVersion)
@@ -109,6 +111,11 @@ def _as_result(result) -> XTBResults:
             'effective_electronic_temperature': result.effectiveElectronicTemperature,
         },
         engine=engine,
+        native_api_version=int(result.apiVersion),
+        coefficient_axes=['AO', 'MO'],
+        charge_model=result.chargeModel,
+        cm5_model='xtb_cm5' if result.chargeModel == 'xtb_scc_mulliken' else None,
+        overlap_source='same libxtb calculation' if result.overlapRetained else None,
         parameter_file=(
             {'path': result.parameterFile, 'sha256': result.parameterSHA256}
             if result.parameterFile
@@ -146,6 +153,8 @@ def _as_result(result) -> XTBResults:
             'virtual_density_unit': '1/bohr^3',
             'lea_unit': 'eV',
             'coordinate_unit': 'angstrom',
+            'occupation_threshold': float(result.realSpaceOccupationThreshold),
+            'lea_window_ev': float(result.realSpaceLEAWindowEV),
             'source': 'native_cartesian_gto',
         }
     if result.propertiesExportVerified:

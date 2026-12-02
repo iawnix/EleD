@@ -432,7 +432,7 @@ def CalcDirectedSurfaceDescriptors(
             best_sl, best_ang = max(entries, key=lambda pair: float(surf_out['esp'][pair[0]]))
             v_max = float(surf_out['esp'][best_sl])
             d_best = float(surf_out['density'][best_sl])
-            alie_v = float(surf_out['alie'][best_sl]) if d_best > cutoff else None
+            alie_v = float(surf_out['alie'][best_sl]) if d_best > max(cutoff, 1e-30) else None
             if alie_v is None:
                 row_missing['alie_ev'] = 'density_below_cutoff'
             if v_axis is None:

@@ -52,8 +52,6 @@ _SIGNED_FIELDS = frozenset({
     'sign_lambda2_rho_au',
     'chi_diag_e_per_ev',
     'chi_diag_e_per_ha',
-    'delta_q_e',
-    'delta_cm5_q_e',
 })
 
 _FIELD_LABELS = {

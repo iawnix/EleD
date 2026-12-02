@@ -124,3 +124,16 @@ def test_completed_rows_commit_before_a_slow_neighbor_finishes(tmp_path, monkeyp
         rows = future.result(timeout=8.)
     assert [r['record_id'] for r in rows] == ['slow', 'water']
     assert rows[0]['error']['type'] == 'XTBTimeoutError'
+
+
+def test_isolated_batch_records_none_mol_error_without_crashing(monkeypatch):
+    from eled import XTBResults
+    mol = molecule()
+    fake = XTBResults(method='GFN2-xTB', totalEnergyHartree=-5.0)
+    monkeypatch.setattr('eled.batch._resolve_options', lambda opts: opts)
+    monkeypatch.setattr('eled.workers.isolated_map', lambda fn, tasks, **kwargs: (x for x in [(0, fake)]))
+    out = RunXTBBatch([mol, None], isolate=True, returnExceptions=True)
+    assert out[0] is fake
+    assert isinstance(out[1], TypeError)
+    with pytest.raises(TypeError, match='RDKit Mol'):
+        RunXTBBatch([None], isolate=True, returnExceptions=False)

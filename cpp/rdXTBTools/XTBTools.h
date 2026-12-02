@@ -123,6 +123,8 @@ struct XTBResults {
 
   // Real-space wavefunction ABI v1 (exact Cartesian GTO evaluation).
   bool realSpaceExportVerified = false;
+  double realSpaceOccupationThreshold = 1e-7;
+  double realSpaceLEAWindowEV = 0.0;
   std::vector<double> realSpacePointsAngstrom;    // row-major [point][xyz], Angstrom
   std::vector<double> realSpaceDensityAU;         // [point], e/Bohr^3
   std::vector<double> realSpaceALIEEV;            // [point], eV

@@ -44,6 +44,8 @@ def _ordered_structure_hash(mol: Any) -> str:
 
 
 def _xyz_from_mol(mol: Any, conf_id: int) -> str:
+    if mol is None or not hasattr(mol, 'GetNumAtoms'):
+        raise TypeError('mol must be an RDKit Mol')
     if not mol.GetNumAtoms():
         raise ValueError('the molecule must contain atoms')
     if not mol.GetNumConformers():
@@ -75,10 +77,13 @@ def _effective_charge_uhf(mol: Any, charge: int | None, uhf: int | None) -> tupl
         uhf = sum(a.GetNumRadicalElectrons() for a in mol.GetAtoms())
     if any(isinstance(v, bool) or not isinstance(v, Integral) for v in (charge, uhf)):
         raise ValueError('charge and uhf must be integers')
-    ne = sum(a.GetAtomicNum() for a in mol.GetAtoms()) - charge
-    if ne < 1 or uhf < 0 or uhf > ne or (ne - uhf) % 2:
+    charge_i, uhf_i = int(charge), int(uhf)
+    if charge_i < -2147483648 or charge_i > 2147483647 or uhf_i < 0 or uhf_i > 2147483647:
+        raise ValueError('charge and uhf must fit in 32-bit integers and uhf must be nonnegative')
+    ne = sum(a.GetAtomicNum() for a in mol.GetAtoms()) - charge_i
+    if ne < 1 or uhf_i > ne or (ne - uhf_i) % 2:
         raise ValueError('charge and uhf are inconsistent with the electron count')
-    return int(charge), int(uhf)
+    return charge_i, uhf_i
 
 
 def _input_metadata(mol: Any, conf_id: int, charge: int, uhf: int, xyz: str) -> dict:

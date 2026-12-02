@@ -291,3 +291,31 @@ def test_density_isosurface_0001_au_volume_area_esp_and_alie(library):
         iso_h2o['realspace_surface']['alie_mean_ev'], abs=1e-8
     )
     json.dumps(iso_h2o, allow_nan=False)
+
+
+def test_realspace_surface_enforces_fortran_density_floor():
+    from eled.input import _input_metadata, _xyz_from_mol
+    from eled.result import XTBResults
+    mol = _make_mol('O', seed=1)
+    xyz = _xyz_from_mol(mol, -1)
+    meta = _input_metadata(mol, mol.GetConformer().GetId(), 0, 0, xyz)
+    res = XTBResults(
+        method='GFN2-xTB',
+        totalEnergyHartree=-5.0,
+        realSpacePointsAngstrom=((0.0, 0.0, 2.0), (0.0, 0.0, 9.0)),
+        realSpaceDensityAU=(0.01, 1e-35),
+        realSpaceALIEEV=(12.5, 0.0),
+        realSpaceVirtualDensityAU=(0.01, 1e-35),
+        realSpaceLEAEV=(3.5, 0.0),
+        metadata=meta,
+    )
+    surf = CalcRealSpaceSurfaceDescriptors(
+        mol, res, atomIndices=[0, 0], weights=[1.0, 1.0], densityCutoffAU=0.0
+    )
+    assert surf['n_alie_points'] == 1
+    assert surf['n_lea_points'] == 1
+    assert surf['alie_min_ev'] == pytest.approx(12.5)
+    assert surf['alie_mean_ev'] == pytest.approx(12.5)
+    assert surf['lea_min_ev'] == pytest.approx(3.5)
+    assert surf['atoms'][0]['alie_min_ev'] == pytest.approx(12.5)
+    assert surf['atoms'][0]['lea_min_ev'] == pytest.approx(3.5)

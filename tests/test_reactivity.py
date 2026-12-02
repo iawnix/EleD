@@ -172,3 +172,15 @@ def test_default_protocol_uses_300k_reference_copies_and_records_version():
     assert initialization=='reference' and interface=='native'
     assert report['analysis_settings']['protocol_version']=='2.2'
     assert report['analysis_settings']['initialization']=='reference'
+
+
+def test_charge_state_calculation_error_is_picklable():
+    import pickle
+    from eled import ChargeStateCalculationError
+    err = ChargeStateCalculationError('cation', 'SCF failed', {'neutral': {'status': 'success'}})
+    restored = pickle.loads(pickle.dumps(err))
+    assert isinstance(restored, ChargeStateCalculationError)
+    assert restored.state == 'cation'
+    assert restored.cause == 'SCF failed'
+    assert restored.states == {'neutral': {'status': 'success'}}
+    assert 'cation' in str(restored)

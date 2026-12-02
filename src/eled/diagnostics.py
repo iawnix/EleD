@@ -47,6 +47,8 @@ def CheckBackend(backend, method, library=None, keepOverlap=False, reactivity=Fa
         conf.SetAtomPosition(index, xyz)
     conf.Set3D(True)
     mol.AddConformer(conf)
+    if backend not in ("native", "compiled"):
+        raise ValueError("backend must be 'native' or 'compiled'")
     if backend == "compiled":
         try:
             from . import rdXTBTools

@@ -77,6 +77,29 @@ def test_line_search_handles_failed_trial_calculations(monkeypatch, mode):
     assert mol.ToBinary() == original
 
 
+@pytest.mark.parametrize('fail_on_call', [2, 3])
+def test_optimize_xtb_re_raises_environment_error_immediately(monkeypatch, fail_on_call):
+    from eled import XTBResults, optimization
+    from eled.errors import XTBEnvironmentError
+    mol = molecule('O')
+    calls = 0
+
+    def run(working, **options):
+        nonlocal calls
+        calls += 1
+        if calls == fail_on_call:
+            raise XTBEnvironmentError('library vanished')
+        return XTBResults(
+            'GFN2-xTB', None, -1.0, None, 3, 8, 0,
+            gradientHartreePerBohr=((0.2, 0.0, 0.0),) * 3,
+        )
+
+    monkeypatch.setattr(optimization, '_run_xtb_native', run)
+    with pytest.raises(XTBEnvironmentError, match='library vanished'):
+        OptimizeXTB(mol)
+    assert calls == fail_on_call
+
+
 @pytest.mark.integration
 def test_xtb_optimization_is_owned_and_reduces_energy(library):
     mol = molecule()
