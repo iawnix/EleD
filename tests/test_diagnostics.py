@@ -23,7 +23,10 @@ def test_explicit_broken_library_reports_failure_without_fallback(tmp_path, caps
 
 def test_removed_calculation_backend_and_executable_flag_are_rejected():
     import pytest
+    from eled.diagnostics import CheckBackend
     for args in (["doctor", "--check", "cli"], ["doctor", "--executable", "/bin/xtb"]):
         with pytest.raises(SystemExit) as error:
             main(args)
         assert error.value.code == 2
+    with pytest.raises(ValueError, match="backend must be 'native' or 'compiled'"):
+        CheckBackend("bogus", "GFN2-xTB")

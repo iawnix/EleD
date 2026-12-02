@@ -286,17 +286,17 @@ def _esp_units(include_kcal_mol: bool) -> dict[str, str]:
     }
     if include_kcal_mol:
         units.update({
-            'v_max_kcalmol': 'kcal/mol',
-            'v_min_kcalmol': 'kcal/mol',
-            'v_mean_kcalmol': 'kcal/mol',
-            'v_pos_mean_kcalmol': 'kcal/mol',
-            'v_neg_mean_kcalmol': 'kcal/mol',
-            'pi_esp_kcalmol': 'kcal/mol',
-            'sigma2_pos_kcalmol2': '(kcal/mol)^2',
-            'sigma2_neg_kcalmol2': '(kcal/mol)^2',
-            'sigma2_tot_kcalmol2': '(kcal/mol)^2',
-            'nu_sigma2_kcalmol2': '(kcal/mol)^2',
-            'sigma2_kcalmol2': '(kcal/mol)^2',
+            'v_max_kcalmol': 'kcal/(mol*e)',
+            'v_min_kcalmol': 'kcal/(mol*e)',
+            'v_mean_kcalmol': 'kcal/(mol*e)',
+            'v_pos_mean_kcalmol': 'kcal/(mol*e)',
+            'v_neg_mean_kcalmol': 'kcal/(mol*e)',
+            'pi_esp_kcalmol': 'kcal/(mol*e)',
+            'sigma2_pos_kcalmol2': '(kcal/(mol*e))^2',
+            'sigma2_neg_kcalmol2': '(kcal/(mol*e))^2',
+            'sigma2_tot_kcalmol2': '(kcal/(mol*e))^2',
+            'nu_sigma2_kcalmol2': '(kcal/(mol*e))^2',
+            'sigma2_kcalmol2': '(kcal/(mol*e))^2',
         })
     return units
 

@@ -232,6 +232,77 @@ def test_build_archive_raises_on_column_length_mismatch(tmp_path: Path, monkeypa
         eled.BuildFeatureArchive([mol], tmp_path / 'bad_bond_col', preset='fast_singlepoint', includeEquivariant=False)
 
 
+def test_extract_frontier_bonds_custom_nci_and_reactivity_missing(monkeypatch):
+    from eled.feature_archive import _extract_feature_record_from_result, _extract_scalar_features_from_report
+
+    mol = _embed_3d('O', seed=7)
+    nbonds = mol.GetNumBonds()
+    fake_report = {
+        'values': {'xtb_energy_ha': -5.0},
+        'missing': {},
+        'analysis_settings': {'includeEnergyPartition': False},
+        'atoms': [{'atom_index': i, 'q_e': 0.0} for i in range(mol.GetNumAtoms())],
+        'bonds': [{'bond_index': b, 'wbo': 0.9} for b in range(nbonds)],
+        'frontier_bonds': {
+            'bonds': [
+                {'frontier_group': 'homo', 'bond_index': b, 'mul_ovlp_e': 0.1 * (b + 1)}
+                for b in range(nbonds)
+            ] + [
+                {'frontier_group': 'lumo', 'bond_index': b, 'mul_ovlp_e': -0.2 * (b + 1)}
+                for b in range(nbonds)
+            ]
+        },
+        'quality': {'status': 'ok'},
+        'provenance': {},
+    }
+    _, _, _, _, bond_cols, bond_missing, _ = _extract_scalar_features_from_report(
+        fake_report, mol.GetNumAtoms(), nbonds
+    )
+    assert bond_cols['homo_mul_ovlp_e'] == pytest.approx([0.1, 0.2])
+    assert bond_cols['lumo_mul_ovlp_e'] == pytest.approx([-0.2, -0.4])
+    assert 'homo_mul_ovlp_e' not in bond_missing
+    assert 'lumo_mul_ovlp_e' not in bond_missing
+
+    # Custom whole-molecule NCI preset without fragments + reactivity missing-reason propagation.
+    nci_seen = {}
+
+    def fake_nci(target, **kwargs):
+        nci_seen.update(kwargs)
+        sec = {'volume_a3': 1.0, 'rho_integral_e': 0.01, 'sign_lambda2_rho_min_au': -0.02, 'missing': {}}
+        return {'total_nci': sec, 'attractive': sec, 'vdw': sec, 'repulsive': sec}
+
+    def fake_react(*args, **kwargs):
+        return {
+            'values': {'ip_v_ev': 10.0, 'ea_v_ev': 10.0, 'eta_ev': 0.0, 's_1ev': None},
+            'missing': {'s_1ev': 'nonpositive_or_tiny_hardness'},
+            'atoms': [
+                {'atom_index': i, 'f_plus': 0.3, 'f_minus': 0.3, 'f_radical': 0.3, 'dual': 0.0, 's_loc_1ev': None}
+                for i in range(mol.GetNumAtoms())
+            ],
+        }
+
+    monkeypatch.setattr('eled.feature_archive.CalcDescriptorReport', lambda *a, **k: fake_report)
+    monkeypatch.setattr('eled.feature_archive.CalcNCIDescriptors', fake_nci)
+    monkeypatch.setattr('eled.feature_archive.RunReactivity', fake_react)
+
+    custom = eled.FeaturePreset(
+        name='custom_nci_react',
+        description='whole-molecule NCI + reactivity',
+        include_reactivity=True,
+        include_nci=True,
+        requires_fragments=False,
+    )
+    sp_res = eled.XTBResults(method='GFN2-xTB', totalEnergyHartree=-5.0)
+    opts = eled.XTBOptions()
+    rec = _extract_feature_record_from_result(
+        mol, sp_res, cfg=custom, recordId='h2o_custom', base_opts=opts, sp_opts=opts,
+        fragments=None, includeEquivariant=False, includeRawReport=False, started=0.0,
+    )
+    assert 'fragmentA' not in nci_seen and 'fragmentB' not in nci_seen
+    assert rec['molecular']['nci_total_nci_volume_a3'] == pytest.approx(1.0)
+    assert rec['atoms_missing']['s_loc_1ev'] == {'0': 'nonpositive_or_tiny_hardness', '1': 'nonpositive_or_tiny_hardness', '2': 'nonpositive_or_tiny_hardness'}
+
+
 @pytest.mark.integration
 @pytest.mark.skipif(not _has_extended_xtb(), reason='extended libxtb not available')
 def test_extract_fast_singlepoint_and_electronic_full():
@@ -255,6 +326,10 @@ def test_extract_fast_singlepoint_and_electronic_full():
     assert 'xtb_homo_idx' not in rec_fast['molecular']
     assert 'xtb_dip_x_ebohr' not in rec_fast['molecular']
     assert 'e_total_share_ha' not in rec_fast['atoms']
+    assert len(rec_fast['bonds']['homo_mul_ovlp_e']) == nbonds
+    assert len(rec_fast['bonds']['lumo_mul_ovlp_e']) == nbonds
+    assert all(v is not None and np.isfinite(v) for v in rec_fast['bonds']['homo_mul_ovlp_e'])
+    assert all(v is not None and np.isfinite(v) for v in rec_fast['bonds']['lumo_mul_ovlp_e'])
     assert rec_fast['audit']['energy_partition_conservation_error_ha'] is None
 
     eq = rec_fast['equivariant']

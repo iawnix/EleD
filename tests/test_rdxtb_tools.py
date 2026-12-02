@@ -288,3 +288,42 @@ def test_common_descriptors_accept_compiled_results(library):
     ok, failed = rdXTBTools.RunMol(mol, xtbLibrary=library, maxIterations=1)
     assert not ok
     with pytest.raises(ValueError, match='failed'): CalcXTBDescriptors(failed)
+
+
+def test_compiled_dispatch_parity_and_validation_guards(library):
+    from eled import XTBOptions
+    from eled.calculator import _calculate
+    from eled.electronic_descriptors import _as_result
+
+    mol = molecule()
+    opts = XTBOptions(xtbLibrary=library, keepEnergyPartition=True)
+    nat = _calculate(mol, opts, interface='native')
+    cmp = _calculate(mol, opts, interface='compiled')
+    assert nat.energyPartitionRetained and cmp.energyPartitionRetained
+    np.testing.assert_allclose(cmp.energyPartitionH0Hartree, nat.energyPartitionH0Hartree, atol=1e-10)
+
+    # Validation guards match XTBOptions: no silent coercion for solvationGrid=0 or solvationModel=''.
+    with pytest.raises(ValueError, match='solvationGrid'):
+        rdXTBTools.RunMol(mol, xtbLibrary=library, solvent='water', solvationGrid=0)
+    with pytest.raises(ValueError, match='solvationModel'):
+        rdXTBTools.RunMol(mol, xtbLibrary=library, solvent='water', solvationModel='')
+    with pytest.raises(ValueError, match='realSpacePointsAngstrom'):
+        rdXTBTools.RunMol(mol, xtbLibrary=library, realSpacePointsAngstrom=[[1.0, 2.0]])
+
+    # keepOrbitalCoefficients=True without keepOverlap=True is preserved by _as_result.
+    ok, raw_mo = rdXTBTools.RunMol(mol, xtbLibrary=library, keepOrbitalCoefficients=True, keepOverlap=False)
+    assert ok and raw_mo.orbitalCoefficientsRetained and not raw_mo.overlapRetained
+    norm_mo = _as_result(raw_mo)
+    assert norm_mo.GetOrbitalCoefficients().shape == (raw_mo.numOrbitals, raw_mo.numOrbitals)
+
+    # Realspace metadata carries occupation_threshold and lea_window_ev.
+    ok, raw_rs = rdXTBTools.RunMol(
+        mol, xtbLibrary=library,
+        realSpacePointsAngstrom=[[0.0, 0.0, 1.5]],
+        realSpaceOccupationThreshold=1e-6,
+        realSpaceLEAWindowEV=5.0,
+    )
+    assert ok
+    norm_rs = _as_result(raw_rs)
+    assert norm_rs.metadata['realspace']['occupation_threshold'] == pytest.approx(1e-6)
+    assert norm_rs.metadata['realspace']['lea_window_ev'] == pytest.approx(5.0)

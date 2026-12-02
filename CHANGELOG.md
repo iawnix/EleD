@@ -22,6 +22,27 @@
   dead variables and imports; one shared atomic-file writer; CI artifacts named
   0.18.0; `.xtb-rdkit` is the single source-build prefix; Chinese validation and
   install guides synchronized.
+- **Audit bug fixes**:
+  - `feature_archive`: fixed `'frontier_group'` lookup so `homo_mul_ovlp_e` and
+    `lumo_mul_ovlp_e` are no longer silently blanked; allowed whole-molecule custom
+    NCI presets without fragments; preserved reactivity missing reasons on atom rows.
+  - `batch` / `input` / `reactivity_batch`: isolated `RunXTBBatch` and
+    `RunReactivityBatch` now handle `mol=None` (including with `SelectionSet`)
+    without crashing the batch.
+  - `compiled` parity (`calculator`, `electronic_descriptors`, `rdXTBTools`):
+    forwarded `keepEnergyPartition` through `_calculate(..., interface='compiled')`
+    and `_RunChargeStates`, preserved `orbitalCoefficients` when
+    `keepOverlap=False`, recorded real-space thresholds in compiled metadata, and
+    rejected `solvationGrid=0` / empty `solvationModel` in C++ matching `XTBOptions`.
+  - `realspace` / `surface_extrema` / `optimization` / `options` / `reports`:
+    enforced the `1e-30` Fortran density floor in surface ALIE/LEA and sigma-hole
+    assembly, re-raised `XTBEnvironmentError` immediately in `OptimizeXTB`,
+    validated and normalized `charge`/`numUnpairedElectrons` to 32-bit Python `int`,
+    accepted `SelectionSet` in `CalcFragmentEnergyPartition` and NumPy integers in
+    `mciRings`, used `2.0` as the closed-shell HOMO occupation reference in
+    `AssessDescriptorQuality`, made `ChargeStateCalculationError` picklable,
+    removed unsigned `delta_q_e`/`delta_cm5_q_e` from `_SIGNED_FIELDS`, aligned
+    ESP `kcal/(mol*e)` unit strings, and validated `CheckBackend` / `boltzmannTemperature`.
 
 ## 0.18.0 — Tight-Binding IQA, variational ALMO-xTB EDA & COVP, unified feature presets and frozen archives
 

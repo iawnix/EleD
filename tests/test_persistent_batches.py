@@ -202,3 +202,13 @@ def test_checkpoint_write_error_aborts_and_keeps_prior_commit(environment,tmp_pa
         with pytest.raises(sqlite3.OperationalError,match='disk full'):
             RunReactivityBatch(jobs,checkpoint=cp)
     assert [r['record_id'] for r in cp.GetReports()]==['water']
+
+
+def test_reactivity_batch_handles_none_mol_with_selection_set(environment):
+    from eled import NormalizeSelections
+    mol = molecule()
+    sel = NormalizeSelections(mol, {'atoms': {'all': [0, 1, 2]}, 'reactionSites': {'site': [0]}})
+    rows = RunReactivityBatch([ReactivityJob('bad', None, fragments=sel, reactionSites=sel)])
+    assert len(rows) == 1
+    assert rows[0]['error']['stage'] == 'input'
+    assert rows[0]['error']['type'] == 'ValueError'

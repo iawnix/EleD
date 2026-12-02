@@ -103,8 +103,16 @@ def _prepare_jobs(jobs, options, populationScheme, interface, initialization):
                     for k, v in NormalizeSelections(mol, {'reactionSites': job.reactionSites}).reactionSites.items()
                 }
         else:
-            groups = deepcopy(job.fragments)
-            sites = deepcopy(job.reactionSites)
+            groups = (
+                {str(k): [int(i) for i in v] for k, v in job.fragments.atoms.items()}
+                if hasattr(job.fragments, 'atoms')
+                else deepcopy(job.fragments)
+            )
+            sites = (
+                {str(k): [int(i) for i in v] for k, v in job.reactionSites.reactionSites.items()}
+                if hasattr(job.reactionSites, 'reactionSites')
+                else deepcopy(job.reactionSites)
+            )
         input_error = None
         try:
             if mol is None:

@@ -288,14 +288,12 @@ std::string trimString(const std::string &value) {
 std::string normalizeSolvationModel(const std::string &model) {
   std::string out;
   for (unsigned char c : trimString(model)) out += static_cast<char>(std::tolower(c));
-  if (out.empty()) out = "alpb";
   if (out != "alpb" && out != "gbsa")
     throw std::invalid_argument("solvationModel must be 'alpb' or 'gbsa'");
   return out;
 }
 
 int validateSolvationGrid(int grid) {
-  if (grid == 0) return 230;
   if (std::find(validSolvationGrids.begin(), validSolvationGrids.end(), grid) == validSolvationGrids.end())
     throw std::invalid_argument("solvationGrid must be a valid xTB Lebedev grid size (e.g. 110, 230, 302, 434)");
   return grid;
@@ -600,6 +598,8 @@ static bool runMolImpl(const ROMol &mol, XTBResults &result, const XTBOptions &o
       requireFinite(alie, "real-space ALIE");
       requireFinite(virDensity, "real-space virtual density");
       requireFinite(lea, "real-space LEA");
+      result.realSpaceOccupationThreshold = options.realSpaceOccupationThreshold;
+      result.realSpaceLEAWindowEV = options.realSpaceLEAWindowEV;
       result.realSpacePointsAngstrom = options.realSpacePointsAngstrom;
       result.realSpaceDensityAU = std::move(density);
       result.realSpaceALIEEV = std::move(alie);

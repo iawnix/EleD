@@ -11,7 +11,7 @@ import numpy as np
 
 from .backends.native import _run_xtb_native
 from .constants import ANGSTROM_TO_BOHR
-from .errors import XTBRunError
+from .errors import XTBEnvironmentError, XTBRunError
 from .result import XTBResults
 
 from .constants import HARTREE_TO_KCAL_MOL
@@ -184,6 +184,8 @@ def OptimizeXTB(
                     trial_conf.SetAtomPosition(atom_index, point)
             try:
                 trial_result = _run_xtb_native(trial, maxIterations=scf_iterations, **options)
+            except XTBEnvironmentError:
+                raise
             except XTBRunError as exc:
                 last_error = exc
                 continue

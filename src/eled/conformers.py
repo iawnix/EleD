@@ -9,7 +9,8 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 import json
-from numbers import Integral
+import math
+from numbers import Integral, Real
 
 import numpy as np
 from rdkit import Chem
@@ -63,7 +64,12 @@ def RunConformerAnalysis(
         raise ValueError('returnErrors must be Boolean')
     if not isinstance(boltzmannWeighted, bool):
         raise ValueError('boltzmannWeighted must be Boolean')
-    if isinstance(boltzmannTemperature, bool) or not np.isfinite(boltzmannTemperature) or boltzmannTemperature <= 0:
+    if (
+        isinstance(boltzmannTemperature, bool)
+        or not isinstance(boltzmannTemperature, Real)
+        or not math.isfinite(boltzmannTemperature)
+        or boltzmannTemperature <= 0
+    ):
         raise ValueError('boltzmannTemperature must be finite and positive')
     if recordId is not None and not isinstance(recordId, str):
         raise ValueError('recordId must be a string or None')

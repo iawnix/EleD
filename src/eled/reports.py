@@ -147,11 +147,10 @@ def AssessDescriptorQuality(
     uhf_count = result.numUnpairedElectrons
     if uhf_count is None:
         uhf_count = result.metadata.get('uhf')
-    expected_homo_occ = (
-        1.0
-        if (uhf_count is not None and int(uhf_count) > 0)
-        else (float(np.round(homo_occ)) if homo_occ is not None else None)
-    )
+    if uhf_count is not None:
+        expected_homo_occ = 1.0 if int(uhf_count) > 0 else 2.0
+    else:
+        expected_homo_occ = float(np.round(homo_occ)) if homo_occ is not None else None
     if (lumo_occ is not None and lumo_occ > fractionalTolerance) or (
         homo_occ is not None
         and expected_homo_occ is not None
@@ -341,7 +340,7 @@ def CalcDescriptorReport(
     if mciRings is not None:
         mciRings = mciRings.rings if hasattr(mciRings, 'rings') else mciRings
         analysis['mciScheme'] = mciScheme
-        analysis['mciRings'] = {str(name): list(indices) for name, indices in mciRings.items()}
+        analysis['mciRings'] = {str(name): [int(i) for i in indices] for name, indices in mciRings.items()}
     pi_options = _pi_options(piScheme, piPlaneTolAngstrom, analysis['piRef'], natoms=mol.GetNumAtoms())
     result = _as_result(result)
     _validate_mapping(mol, result)

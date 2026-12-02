@@ -196,6 +196,7 @@ def CalcRealSpaceSurfaceDescriptors(
     """
     _require_mol(mol)
     cutoff = _validate_nonnegative_real(densityCutoffAU, 'densityCutoffAU')
+    eff_cutoff = max(cutoff, _FORTRAN_DENSITY_FLOOR)
     res = _as_result(result)
     _validate_mapping(mol, res)
     points, density, alie, vir_density, lea = _realspace_samples(res)
@@ -243,8 +244,8 @@ def CalcRealSpaceSurfaceDescriptors(
     w_total = float(np.sum(w_active))
     d_mean = float(np.sum(w_active * d_active) / w_total)
 
-    alie_mask = active & (density > cutoff)
-    lea_mask = active & (vir_density > cutoff)
+    alie_mask = active & (density > eff_cutoff)
+    lea_mask = active & (vir_density > eff_cutoff)
     n_alie = int(np.count_nonzero(alie_mask))
     n_lea = int(np.count_nonzero(lea_mask))
 
@@ -302,8 +303,8 @@ def CalcRealSpaceSurfaceDescriptors(
             ):
                 row_missing[key] = reason
         else:
-            a_alie_mask = active_atom & (density > cutoff)
-            a_lea_mask = active_atom & (vir_density > cutoff)
+            a_alie_mask = active_atom & (density > eff_cutoff)
+            a_lea_mask = active_atom & (vir_density > eff_cutoff)
             n_a_alie = int(np.count_nonzero(a_alie_mask))
             n_a_lea = int(np.count_nonzero(a_lea_mask))
             if n_a_alie:

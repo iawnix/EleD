@@ -86,6 +86,20 @@ class XTBOptions:
         if isinstance(self.confId, bool) or not isinstance(self.confId, Integral):
             raise ValueError('confId must be an integer')
         object.__setattr__(self, 'confId', int(self.confId))
+        if self.charge is not None:
+            if isinstance(self.charge, bool) or not isinstance(self.charge, Integral):
+                raise ValueError('charge and numUnpairedElectrons must be integers (or None)')
+            charge_i = int(self.charge)
+            if charge_i < -2147483648 or charge_i > 2147483647:
+                raise ValueError('charge must fit in a 32-bit integer')
+            object.__setattr__(self, 'charge', charge_i)
+        if self.numUnpairedElectrons is not None:
+            if isinstance(self.numUnpairedElectrons, bool) or not isinstance(self.numUnpairedElectrons, Integral):
+                raise ValueError('charge and numUnpairedElectrons must be integers (or None)')
+            uhf_i = int(self.numUnpairedElectrons)
+            if uhf_i < 0 or uhf_i > 2147483647:
+                raise ValueError('numUnpairedElectrons must be a nonnegative 32-bit integer')
+            object.__setattr__(self, 'numUnpairedElectrons', uhf_i)
         object.__setattr__(self, 'espPointsAngstrom', _normalize_esp_points(self.espPointsAngstrom))
         object.__setattr__(
             self,

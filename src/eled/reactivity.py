@@ -48,7 +48,11 @@ class ChargeStateCalculationError(XTBRunError):
     def __init__(self, state, cause, states):
         super().__init__(f'{state} charge-state calculation failed: {cause}')
         self.state = state
+        self.cause = cause
         self.states = deepcopy(states)
+
+    def __reduce__(self):
+        return (type(self), (self.state, self.cause, self.states))
 
 
 def _summary(result):

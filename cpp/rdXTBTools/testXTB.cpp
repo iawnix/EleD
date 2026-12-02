@@ -209,6 +209,20 @@ int main() {
       RDKit::XTBTools::runMol(mol, intermediate, badOpts);
     } catch (const std::invalid_argument &) { badSolvRejected = true; }
     require(badSolvRejected, "Invalid solvationModel was not rejected");
+    bool emptySolvRejected = false;
+    try {
+      auto badOpts = solvOpts;
+      badOpts.solvationModel = "";
+      RDKit::XTBTools::runMol(mol, intermediate, badOpts);
+    } catch (const std::invalid_argument &) { emptySolvRejected = true; }
+    require(emptySolvRejected, "Empty solvationModel was not rejected");
+    bool zeroGridRejected = false;
+    try {
+      auto badOpts = solvOpts;
+      badOpts.solvationGrid = 0;
+      RDKit::XTBTools::runMol(mol, intermediate, badOpts);
+    } catch (const std::invalid_argument &) { zeroGridRejected = true; }
+    require(zeroGridRejected, "Zero solvationGrid was not rejected");
     // Real-space wavefunction ABI checks.
     require(before.realSpaceExportVerified, "Real-space ABI was not verified");
     RDKit::XTBTools::XTBOptions rsOpts;

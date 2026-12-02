@@ -384,8 +384,8 @@ def _extract_scalar_features_from_report(
         _add_bond_col(f, bo_bonds, f, rep_missing.get('bond_overlap', 'unavailable'))
 
     fb_rows = (report.get('frontier_bonds') or {}).get('bonds') or []
-    homo_fb = [r for r in fb_rows if r.get('group') == 'homo']
-    lumo_fb = [r for r in fb_rows if r.get('group') == 'lumo']
+    homo_fb = [r for r in fb_rows if r.get('frontier_group') == 'homo']
+    lumo_fb = [r for r in fb_rows if r.get('frontier_group') == 'lumo']
     _add_bond_col('homo_mul_ovlp_e', homo_fb if len(homo_fb) == nbonds else None, 'mul_ovlp_e', rep_missing.get('frontier_bonds', 'unavailable'))
     _add_bond_col('lumo_mul_ovlp_e', lumo_fb if len(lumo_fb) == nbonds else None, 'mul_ovlp_e', rep_missing.get('frontier_bonds', 'unavailable'))
 
@@ -481,12 +481,27 @@ def _extract_feature_record_from_result(
             if v is None:
                 mol_missing[k] = str((react.get('missing') or {}).get(k, 'reactivity_unavailable'))
         ratoms = react.get('atoms') or []
+        react_missing = react.get('missing') or {}
+        _react_parent_missing = {
+            's_loc_1ev': 's_1ev',
+            'n_loc_1ev': 's_1ev',
+            's2_loc_1ev2': 's_1ev',
+            'omega_loc_ev': 'omega_ev',
+            'omega_minus_loc_ev': 'omega_minus_ev',
+            'omega_plus_loc_ev': 'omega_plus_ev',
+            'delta_omega_loc_ev': 'omega_plus_ev',
+        }
         for k in ('f_plus', 'f_minus', 'f_radical', 'dual', 's_loc_1ev', 'omega_loc_ev',
                   'n_loc_1ev', 'omega_minus_loc_ev', 'omega_plus_loc_ev', 'delta_omega_loc_ev', 's2_loc_1ev2'):
             vals = [_finite_float_or_none(row.get(k)) for row in ratoms] if len(ratoms) == natoms else [None] * natoms
             atom_cols[k] = vals
-            miss = {str(i): str((ratoms[i].get('missing') or {}).get(k, 'reactivity_unavailable'))
-                    for i, v in enumerate(vals) if v is None and i < len(ratoms)}
+            parent_key = _react_parent_missing.get(k, k)
+            fallback_reason = str(react_missing.get(k, react_missing.get(parent_key, 'reactivity_unavailable')))
+            miss = {
+                str(i): str((ratoms[i].get('missing') or {}).get(k, fallback_reason))
+                if i < len(ratoms) else fallback_reason
+                for i, v in enumerate(vals) if v is None
+            }
             if miss:
                 atom_missing[k] = miss
 
@@ -513,9 +528,11 @@ def _extract_feature_record_from_result(
     # Optional noncovalent complex suite (ALMO-EDA2 + COVP + principal-axes NCI + IQA fragments).
     complex_eda: dict[str, Any] | None = None
     if cfg.include_almo_eda or cfg.include_nci:
-        frag_lists = _normalize_fragments_for_almo(fragments)
+        frag_lists = _normalize_fragments_for_almo(fragments) if fragments is not None else []
         complex_eda = {}
         if cfg.include_almo_eda:
+            if not frag_lists:
+                raise ValueError(f'preset {cfg.name!r} requires explicit fragments for ALMO-EDA')
             almo_opts = replace(base_opts, electronicTemperature=0.0)
             almo = CalcALMOEDA(mol, frag_lists, options=almo_opts)
             complex_eda['almo'] = almo
