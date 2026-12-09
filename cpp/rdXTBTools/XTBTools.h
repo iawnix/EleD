@@ -171,4 +171,19 @@ std::vector<double> calcCM5Charges(const std::vector<int> &atomicNumbers,
                                    const std::vector<double> &coordinatesAngstrom,
                                    const std::vector<double> &mullikenCharges);
 
+struct PipekMezeyResult {
+  std::vector<double> qMats;  // [nAtoms, nOcc, nOcc] row-major
+  std::vector<double> uMat;   // [nOcc, nOcc] row-major
+  bool converged = false;
+  int iterations = 0;
+  double initialP = 0.0;
+  double finalP = 0.0;
+};
+
+PipekMezeyResult pipekMezeyJacobi(const std::vector<double> &qMats,
+                                  int nAtoms,
+                                  int nOcc,
+                                  int maxIterations = 200,
+                                  double tolerance = 1e-8);
+
 }  // namespace RDKit::XTBTools

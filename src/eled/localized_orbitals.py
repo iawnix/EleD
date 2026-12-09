@@ -85,13 +85,13 @@ def _pm_functional(q_mats: np.ndarray) -> float:
     return float(np.sum(diag * diag))
 
 
-def _jacobi_pipek_mezey(
+def _jacobi_pipek_mezey_python(
     q_mats: np.ndarray,
     *,
     max_iterations: int,
     tolerance: float,
 ) -> tuple[np.ndarray, np.ndarray, bool, int, float, float]:
-    """Maximize P = sum_i sum_A (Q^A_{ii})^2 by 2x2 Jacobi rotations."""
+    """Pure-Python reference: maximize P = sum_i sum_A (Q^A_{ii})^2 by 2x2 Jacobi rotations."""
     q = q_mats.copy()
     n_occ = q.shape[1]
     u = np.eye(n_occ, dtype=float)
@@ -152,6 +152,40 @@ def _jacobi_pipek_mezey(
             break
 
     return q, u, converged, iterations, initial_p, current_p
+
+
+def _jacobi_pipek_mezey(
+    q_mats: np.ndarray,
+    *,
+    max_iterations: int,
+    tolerance: float,
+) -> tuple[np.ndarray, np.ndarray, bool, int, float, float]:
+    """Maximize P = sum_i sum_A (Q^A_{ii})^2 by 2x2 Jacobi rotations (C++ fast path when available)."""
+    try:
+        from . import rdXTBTools
+
+        cpp_fn = getattr(rdXTBTools, "_PipekMezeyJacobi", None)
+    except Exception:
+        cpp_fn = None
+    if cpp_fn is not None:
+        q_out, u_out, conv, iters, init_p, final_p = cpp_fn(
+            np.ascontiguousarray(q_mats, dtype=float),
+            int(max_iterations),
+            float(tolerance),
+        )
+        return (
+            np.asarray(q_out, dtype=float),
+            np.asarray(u_out, dtype=float),
+            bool(conv),
+            int(iters),
+            float(init_p),
+            float(final_p),
+        )
+    return _jacobi_pipek_mezey_python(
+        q_mats,
+        max_iterations=max_iterations,
+        tolerance=tolerance,
+    )
 
 
 def _classify_lmo(atom_pops: np.ndarray) -> tuple[str, list[int], float]:

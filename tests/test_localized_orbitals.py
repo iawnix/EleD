@@ -433,3 +433,41 @@ def test_native_and_compiled_parity_real_xtb(library):
             )
             assert [a["n_lone_pairs"] for a in ln["atoms"]] == [a["n_lone_pairs"] for a in lc["atoms"]]
             assert [a["n_localized_bonds"] for a in ln["atoms"]] == [a["n_localized_bonds"] for a in lc["atoms"]]
+
+
+@pytest.mark.integration
+def test_cpp_and_python_pipek_mezey_exact_parity(library):
+    """Verify compiled rdXTBTools._PipekMezeyJacobi matches pure-Python Jacobi to machine precision."""
+    rdXTBTools = pytest.importorskip("eled.rdXTBTools")
+    assert hasattr(rdXTBTools, "_PipekMezeyJacobi")
+    from eled.localized_orbitals import (
+        _charge_matrices,
+        _jacobi_pipek_mezey,
+        _jacobi_pipek_mezey_python,
+    )
+
+    calc = XTBCalculator(method="gfn2", xtbLibrary=library, keepOverlap=True)
+    for smi in ("O", "CCO", "c1ccccc1", "c1ccc2ccccc2c1"):
+        mol = _embed_mol(smi, seed=1)
+        res = calc.Calculate(mol)
+        c = np.asarray(res.orbitalCoefficients, dtype=float)
+        s = np.asarray(res.overlapMatrix, dtype=float)
+        occ = np.asarray(res.orbitalOccupancies, dtype=float)
+        ao_atom = np.asarray(res.aoAtomMap, dtype=int)
+        c_occ = c[:, occ > 1.5]
+        eig, vec = np.linalg.eigh(s)
+        s_half = (vec * np.sqrt(np.maximum(eig, 0.0))) @ vec.T
+        for scheme in ("lowdin", "mulliken"):
+            q_mats = _charge_matrices(c_occ, s, s_half, ao_atom, mol.GetNumAtoms(), scheme)
+            q_cpp, u_cpp, conv_cpp, it_cpp, init_cpp, fin_cpp = _jacobi_pipek_mezey(
+                q_mats, max_iterations=200, tolerance=1e-8
+            )
+            q_py, u_py, conv_py, it_py, init_py, fin_py = _jacobi_pipek_mezey_python(
+                q_mats, max_iterations=200, tolerance=1e-8
+            )
+            assert conv_cpp == conv_py
+            assert it_cpp == it_py
+            assert init_cpp == pytest.approx(init_py, abs=1e-12)
+            assert fin_cpp == pytest.approx(fin_py, abs=1e-12)
+            np.testing.assert_allclose(q_cpp, q_py, atol=1e-12)
+            np.testing.assert_allclose(u_cpp, u_py, atol=1e-12)

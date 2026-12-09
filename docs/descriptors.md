@@ -334,7 +334,10 @@ lmo = CalcLocalizedOrbitals(mol, result, scheme="lowdin")
   rotations (`"lowdin"` or symmetrized `"mulliken"`), classifying orbitals into
   `"lone_pair"`, `"bond"`, and `"delocalized"` with rotated Fock energies
   (`lmo_energy_ev`), centroids (`centroid_a`), and per-atom `n_lone_pairs`,
-  `n_localized_bonds`, and `max_lone_pair_energy_ev`. Open-shell, unknown-spin,
+  `n_localized_bonds`, and `max_lone_pair_energy_ev`. When the compiled
+  `rdXTBTools` extension is installed, the Jacobi sweeps automatically execute
+  in C++ with the GIL released (`< 1e-12` parity with the pure-Python
+  fallback). Open-shell, unknown-spin,
   or fractional-occupation results are explicitly withheld (`None` + `missing`).
 
 ## Extended `libxtb` properties (energy decomposition, multipoles, polarizability, EPN)
