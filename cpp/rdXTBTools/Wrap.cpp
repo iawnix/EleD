@@ -472,6 +472,36 @@ py::list runStates(const RDKit::ROMol &mol, const py::object &config,
   }
   return output;
 }
+
+py::tuple pipekMezeyJacobiWrap(const py::object &qMatsObj, int maxIterations, double tolerance) {
+  PyObject *contigObj = PyArray_FROM_OTF(qMatsObj.ptr(), NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+  if (!contigObj) py::throw_error_already_set();
+  py::handle<> contigHandle(contigObj);
+  auto *arr = reinterpret_cast<PyArrayObject *>(contigObj);
+  if (PyArray_NDIM(arr) != 3)
+    throw std::invalid_argument("qMats must be a 3D [natoms, n_occ, n_occ] array");
+  const npy_intp *dims = PyArray_DIMS(arr);
+  if (dims[1] != dims[2])
+    throw std::invalid_argument("qMats must have shape [natoms, n_occ, n_occ]");
+  if (dims[0] < 1 || dims[0] > std::numeric_limits<int>::max() ||
+      dims[1] < 0 || dims[1] > std::numeric_limits<int>::max()) {
+    throw std::invalid_argument("qMats dimensions out of supported range");
+  }
+  const int nAtoms = static_cast<int>(dims[0]);
+  const int nOcc = static_cast<int>(dims[1]);
+  const auto *data = static_cast<const double *>(PyArray_DATA(arr));
+  const size_t total = static_cast<size_t>(nAtoms) * static_cast<size_t>(nOcc) * static_cast<size_t>(nOcc);
+  std::vector<double> qVec(data, data + total);
+
+  RDKit::XTBTools::PipekMezeyResult res;
+  {
+    ReleaseGIL released;
+    res = RDKit::XTBTools::pipekMezeyJacobi(qVec, nAtoms, nOcc, maxIterations, tolerance);
+  }
+  py::object qOut = array(res.qMats, {dims[0], dims[1], dims[2]});
+  py::object uOut = array(res.uMat, {dims[1], dims[2]});
+  return py::make_tuple(qOut, uOut, res.converged, res.iterations, res.initialP, res.finalP);
+}
 }  // namespace
 
 BOOST_PYTHON_MODULE(rdXTBTools) {
@@ -617,6 +647,10 @@ BOOST_PYTHON_MODULE(rdXTBTools) {
       .def("GetHBSolvationEnergies", epartGHb);
 
   py::def("_RunChargeStates", runStates);
+  py::def("_PipekMezeyJacobi", pipekMezeyJacobiWrap,
+          (py::arg("qMats"), py::arg("maxIterations") = 200, py::arg("tolerance") = 1e-8),
+          "Run C++ Pipek-Mezey 2x2 Jacobi localization on [natoms, n_occ, n_occ] population matrices. "
+          "Releases the GIL during optimization.");
   py::def("RunMol", run,
           (py::arg("mol"), py::arg("confId") = -1, py::arg("method") = "GFN2-xTB",
            py::arg("charge") = py::object(), py::arg("numUnpairedElectrons") = py::object(),

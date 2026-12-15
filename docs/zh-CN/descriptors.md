@@ -179,6 +179,7 @@ lmo = CalcLocalizedOrbitals(mol, result, scheme="lowdin")
 - `CalcLocalizedOrbitals` 使用 2×2 Jacobi 旋转执行 Pipek–Mezey 局域化（`"lowdin"` 或对称化 `"mulliken"`），
   输出 `lone_pair`/`bond`/`delocalized` 分类、旋转 Fock 对角能 `lmo_energy_ev`、质心 `centroid_a`
   以及原子孤对数 `n_lone_pairs`、局域键数 `n_localized_bonds` 和最高孤对能 `max_lone_pair_energy_ev`；
+  安装编译扩展 `rdXTBTools` 后，Jacobi 扫描自动在释放 GIL 的 C++ 内核中执行（与纯 Python 回退实现保持 `< 1e-12` 数值一致）；
   开壳层、未知自旋或分数占据体系显式返回 `None` 及 `missing` 原因。
 
 ## 扩展 `libxtb` 性质（能量分解、多极矩、极化率与原子核静电势）

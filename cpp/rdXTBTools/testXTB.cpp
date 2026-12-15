@@ -266,7 +266,33 @@ int main() {
         epRes.fermiEntropyEnergyHartree + epRes.energyPartitionGShiftHartree;
     require(std::abs(reconstructed - epRes.totalEnergyHartree) < 1e-10,
             "C++ energy partition failed exact total-energy conservation");
-    std::cout << "C++ GFN2, GFN0 guard/state, properties ABI, real-space ABI, energy-partition ABI, solvation, SCF failure recovery, and serialization passed\n";
+    // Pipek-Mezey C++ Jacobi localization unit checks.
+    {
+      // Construct a 2-atom, 2-orbital mixed population tensor whose localized solution
+      // places orbital 0 on atom 0 and orbital 1 on atom 1 (P_final = 2.0).
+      const double th = 0.6;
+      const double ct = std::cos(th), st = std::sin(th);
+      std::vector<double> qMixed = {
+          ct * ct, ct * st, ct * st, st * st,  // atom 0
+          st * st, -ct * st, -ct * st, ct * ct // atom 1
+      };
+      auto pm = RDKit::XTBTools::pipekMezeyJacobi(qMixed, 2, 2, 200, 1e-12);
+      require(pm.converged, "C++ pipekMezeyJacobi did not converge on 2x2 test");
+      require(pm.finalP >= pm.initialP && std::abs(pm.finalP - 2.0) < 1e-12,
+              "C++ pipekMezeyJacobi did not reach exact localized maximum");
+      // Check U^T U = I.
+      const double u00 = pm.uMat[0], u01 = pm.uMat[1], u10 = pm.uMat[2], u11 = pm.uMat[3];
+      require(std::abs(u00 * u00 + u10 * u10 - 1.0) < 1e-12 &&
+              std::abs(u01 * u01 + u11 * u11 - 1.0) < 1e-12 &&
+              std::abs(u00 * u01 + u10 * u11) < 1e-12,
+              "C++ pipekMezeyJacobi U matrix is not orthogonal");
+      bool badPmRejected = false;
+      try {
+        RDKit::XTBTools::pipekMezeyJacobi(qMixed, 2, 3, 200, 1e-8);
+      } catch (const std::invalid_argument &) { badPmRejected = true; }
+      require(badPmRejected, "Invalid pipekMezeyJacobi dimensions were not rejected");
+    }
+    std::cout << "C++ GFN2, GFN0 guard/state, properties ABI, real-space ABI, energy-partition ABI, Pipek-Mezey Jacobi, solvation, SCF failure recovery, and serialization passed\n";
     return 0;
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

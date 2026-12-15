@@ -850,4 +850,187 @@ std::vector<double> calcCM5Charges(const std::vector<int> &atomicNumbers,
   }
   return out;
 }
+
+PipekMezeyResult pipekMezeyJacobi(const std::vector<double> &qMats,
+                                  int nAtoms,
+                                  int nOcc,
+                                  int maxIterations,
+                                  double tolerance) {
+  if (nAtoms < 1) throw std::invalid_argument("nAtoms must be at least 1");
+  if (nOcc < 0) throw std::invalid_argument("nOcc must be non-negative");
+  if (maxIterations < 1) throw std::invalid_argument("maxIterations must be at least 1");
+  if (!std::isfinite(tolerance) || tolerance < 0.0)
+    throw std::invalid_argument("tolerance must be a finite non-negative number");
+  const size_t nA = static_cast<size_t>(nAtoms);
+  const size_t nO = static_cast<size_t>(nOcc);
+  const size_t expected = nA * nO * nO;
+  if (qMats.size() != expected)
+    throw std::invalid_argument("qMats size does not match nAtoms * nOcc * nOcc");
+  for (double v : qMats) {
+    if (!std::isfinite(v))
+      throw std::invalid_argument("qMats must contain only finite values");
+  }
+
+  PipekMezeyResult result;
+  result.qMats = qMats;
+  result.uMat.assign(nO * nO, 0.0);
+  for (size_t i = 0; i < nO; ++i) result.uMat[i * nO + i] = 1.0;
+
+  if (nO == 0) {
+    result.converged = true;
+    result.iterations = 0;
+    result.initialP = 0.0;
+    result.finalP = 0.0;
+    return result;
+  }
+
+  // Transpose Q from [nAtoms, nOcc, nOcc] into cache-contiguous [nOcc, nOcc, nAtoms]
+  // so every (i, j) pair stores its nAtoms values contiguously for SIMD vectorization.
+  std::vector<double> qt(expected);
+  const size_t nO2 = nO * nO;
+  for (size_t a = 0; a < nA; ++a) {
+    const double *srcA = &qMats[a * nO2];
+    for (size_t i = 0; i < nO; ++i) {
+      const double *srcRow = &srcA[i * nO];
+      for (size_t j = 0; j < nO; ++j) {
+        qt[(i * nO + j) * nA + a] = srcRow[j];
+      }
+    }
+  }
+
+  auto pmFunctional = [&]() -> double {
+    double total = 0.0;
+    for (size_t i = 0; i < nO; ++i) {
+      const double *diag = &qt[(i * nO + i) * nA];
+      for (size_t a = 0; a < nA; ++a) total += diag[a] * diag[a];
+    }
+    return total;
+  };
+
+  const double initialP = pmFunctional();
+  result.initialP = initialP;
+  result.finalP = initialP;
+  if (nO <= 1) {
+    result.converged = true;
+    result.iterations = 0;
+    return result;
+  }
+
+  // Store U transposed (uT[col, row] = U[row, col]) so column rotations are contiguous.
+  std::vector<double> uT(nO2, 0.0);
+  for (size_t i = 0; i < nO; ++i) uT[i * nO + i] = 1.0;
+
+  const size_t rowLen = nO * nA;
+  const double angleTol = std::sqrt(tolerance);
+  double currentP = initialP;
+  bool converged = false;
+  int iterations = 0;
+
+  for (int sweep = 1; sweep <= maxIterations; ++sweep) {
+    iterations = sweep;
+    double maxGain = 0.0;
+    double maxAngle = 0.0;
+
+    for (size_t s = 0; s < nO - 1; ++s) {
+      for (size_t t = s + 1; t < nO; ++t) {
+        const double *qss = &qt[(s * nO + s) * nA];
+        const double *qtt = &qt[(t * nO + t) * nA];
+        const double *qst = &qt[(s * nO + t) * nA];
+        double a_st = 0.0;
+        double b_st = 0.0;
+        for (size_t a = 0; a < nA; ++a) {
+          const double diff = qss[a] - qtt[a];
+          const double off = qst[a];
+          a_st += off * off - 0.25 * diff * diff;
+          b_st += off * diff;
+        }
+        const double r_st = std::hypot(a_st, b_st);
+        if (r_st <= 1e-15) continue;
+        const double gain =
+            (a_st < 0.0) ? ((b_st * b_st) / (r_st - a_st)) : (a_st + r_st);
+        const double gamma = 0.25 * std::atan2(b_st, -a_st);
+        if (gain > maxGain) maxGain = gain;
+        const double absGamma = std::abs(gamma);
+        if (absGamma > maxAngle) maxAngle = absGamma;
+        if (absGamma <= 1e-15) continue;
+
+        const double cosG = std::cos(gamma);
+        const double sinG = std::sin(gamma);
+
+        // Rotate columns s and t across all rows k (contiguous nA per k).
+        for (size_t k = 0; k < nO; ++k) {
+          double *qks = &qt[(k * nO + s) * nA];
+          double *qkt = &qt[(k * nO + t) * nA];
+          for (size_t a = 0; a < nA; ++a) {
+            const double vs = qks[a];
+            const double vt = qkt[a];
+            qks[a] = cosG * vs + sinG * vt;
+            qkt[a] = -sinG * vs + cosG * vt;
+          }
+        }
+
+        // Rotate rows s and t across all columns (one single contiguous block of length nO * nA).
+        double *rowS = &qt[s * rowLen];
+        double *rowT = &qt[t * rowLen];
+        for (size_t idx = 0; idx < rowLen; ++idx) {
+          const double vs = rowS[idx];
+          const double vt = rowT[idx];
+          rowS[idx] = cosG * vs + sinG * vt;
+          rowT[idx] = -sinG * vs + cosG * vt;
+        }
+
+        // Rotate columns s and t of U (contiguous rows s and t of uT).
+        double *uS = &uT[s * nO];
+        double *uTrow = &uT[t * nO];
+        for (size_t k = 0; k < nO; ++k) {
+          const double vs = uS[k];
+          const double vt = uTrow[k];
+          uS[k] = cosG * vs + sinG * vt;
+          uTrow[k] = -sinG * vs + cosG * vt;
+        }
+      }
+    }
+
+    // Re-symmetrize to prevent floating-point drift across many sweeps.
+    for (size_t i = 0; i < nO; ++i) {
+      for (size_t j = i + 1; j < nO; ++j) {
+        double *qij = &qt[(i * nO + j) * nA];
+        double *qji = &qt[(j * nO + i) * nA];
+        for (size_t a = 0; a < nA; ++a) {
+          const double avg = 0.5 * (qij[a] + qji[a]);
+          qij[a] = avg;
+          qji[a] = avg;
+        }
+      }
+    }
+
+    const double newP = pmFunctional();
+    const double deltaP = std::abs(newP - currentP);
+    currentP = newP;
+    if (maxGain <= tolerance && deltaP <= tolerance && maxAngle <= angleTol) {
+      converged = true;
+      break;
+    }
+  }
+
+  // Transpose Q back into [nAtoms, nOcc, nOcc] and uT back into U[nOcc, nOcc].
+  for (size_t a = 0; a < nA; ++a) {
+    double *dstA = &result.qMats[a * nO2];
+    for (size_t i = 0; i < nO; ++i) {
+      double *dstRow = &dstA[i * nO];
+      for (size_t j = 0; j < nO; ++j) {
+        dstRow[j] = qt[(i * nO + j) * nA + a];
+      }
+    }
+  }
+  for (size_t i = 0; i < nO; ++i) {
+    for (size_t j = 0; j < nO; ++j) {
+      result.uMat[i * nO + j] = uT[j * nO + i];
+    }
+  }
+  result.converged = converged;
+  result.iterations = iterations;
+  result.finalP = currentP;
+  return result;
+}
 }  // namespace RDKit::XTBTools
